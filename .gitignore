@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.tools/
+.pnpm-store/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.env*
+!.env.example
