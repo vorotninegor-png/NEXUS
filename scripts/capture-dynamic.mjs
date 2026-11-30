@@ -18,35 +18,33 @@ await page.goto(url);
 await page.waitForFunction(
   () => document.querySelector('[data-testid=plot-2d]')?.getAttribute('data-ready') === 'true',
 );
-await page
-  .locator('input[type=file]')
-  .setInputFiles({
-    name: 'motion.nexus.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(
-      JSON.stringify({
-        version: 2,
-        id: 'motion-recording',
-        name: 'Движение формы',
-        mode: '2d',
-        objects: [
-          {
-            id: 'curve',
-            name: 'Живая кривая',
-            expression: 'y=x',
-            color: '#ab8bfa',
-            opacity: 1,
-            width: 3,
-            visible: true,
-          },
-        ],
-        parameters: [],
-        viewport: { x: 0, y: 0, scale: 66, ratio: 1 },
-        settings: {},
-        updatedAt: Date.now(),
-      }),
-    ),
-  });
+await page.locator('input[type=file]').setInputFiles({
+  name: 'motion.nexus.json',
+  mimeType: 'application/json',
+  buffer: Buffer.from(
+    JSON.stringify({
+      version: 2,
+      id: 'motion-recording',
+      name: 'Движение формы',
+      mode: '2d',
+      objects: [
+        {
+          id: 'curve',
+          name: 'Живая кривая',
+          expression: 'y=x',
+          color: '#ab8bfa',
+          opacity: 1,
+          width: 3,
+          visible: true,
+        },
+      ],
+      parameters: [],
+      viewport: { x: 0, y: 0, scale: 66, ratio: 1 },
+      settings: {},
+      updatedAt: Date.now(),
+    }),
+  ),
+});
 await page.waitForFunction(
   () => document.querySelector('[data-testid=plot-2d]')?.getAttribute('data-motion') === 'false',
 );
@@ -105,4 +103,3 @@ await video.saveAs(`${destination}/dynamic-mathematics.webm`);
 await browser.close();
 console.log(JSON.stringify(performanceReport));
 if (errors.length) process.exitCode = 1;
-

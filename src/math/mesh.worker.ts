@@ -15,11 +15,11 @@ self.onmessage = async (
   }>,
 ) => {
   const token = ++current,
-    d = e.data,
-    all = d.allObjects || d.objects,
+    d = e.data;
+  if (d.type === 'cancel') return;
+  const all = d.allObjects || d.objects,
     env = prepareEnvironment(all, d.scope, 8000),
     meshes = [];
-  if (d.type === 'cancel') return;
   const visible = d.objects.filter((o) => o.visible);
   for (const [i, o] of visible.entries()) {
     if (token !== current) return;

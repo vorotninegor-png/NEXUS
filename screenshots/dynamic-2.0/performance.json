@@ -1,0 +1,7 @@
+{
+  "environment": "Headless Chromium, Windows, SwiftShader; 1440×1000",
+  "medianMs": 16.69999999999709,
+  "p95Ms": 16.799999999999272,
+  "approxMedianFps": 59.880239520968516,
+  "errors": []
+}

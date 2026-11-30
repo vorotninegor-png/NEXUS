@@ -29,6 +29,8 @@ test('Art: editable equation gallery, layers, fill, transform and saved project'
   await page.getByRole('spinbutton', { name: 'Поворот °', exact: true }).fill('15');
   await page.getByRole('button', { name: 'Отразить X', exact: true }).click();
   await page.getByRole('button', { name: 'Сохранить · Ctrl S', exact: true }).click();
+  await expect(page.locator('.computing:visible')).toHaveCount(0);
+  await expect(page.getByTestId('plot-2d')).toHaveAttribute('data-motion', 'false');
   await page.screenshot({ path: 'screenshots/dynamic-2.0/art-cat-desktop.png' });
   await page.reload();
   await expect(page.locator('.expression-card')).toHaveCount(18);
@@ -109,9 +111,34 @@ test('Art: mobile gallery and drawing canvas stay within viewport', async ({ pag
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.mobile-dock').getByRole('button', { name: 'Art', exact: true }).click();
   await expect(page.locator('.art-card')).toHaveCount(8);
+  await expect(page.locator('.art-preview path').first()).toBeAttached();
   await page.screenshot({ path: 'screenshots/dynamic-2.0/art-mobile.png' });
   await page.getByRole('button', { name: 'Нарисовать / импортировать' }).click();
   await expect(page.getByTestId('art-drawing')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const b = (await page.getByTestId('art-drawing').boundingBox())!,
+    cx = b.x + b.width / 2,
+    cy = b.y + b.height / 2,
+    r = b.height * 0.3,
+    session = await page.context().newCDPSession(page);
+  await session.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ id: 1, x: cx + r, y: cy }],
+  });
+  for (let i = 1; i <= 40; i++)
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        {
+          id: 1,
+          x: cx + r * Math.cos((i / 40) * 2 * Math.PI),
+          y: cy + r * Math.sin((i / 40) * 2 * Math.PI),
+        },
+      ],
+    });
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.getByRole('button', { name: 'Преобразовать в уравнения', exact: true }).click();
+  await expect(page.locator('.art-metrics')).toContainText('1 кривых');
+  await page.locator('.art-result').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'screenshots/dynamic-2.0/art-studio-mobile.png' });
 });

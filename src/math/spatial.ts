@@ -1,6 +1,7 @@
 import { ShapeUtils, Vector2 } from 'three';
 
 import { buildMesh } from './mesh';
+import { definition } from './environment';
 import {
   describe,
   safeCompile,
@@ -164,10 +165,17 @@ export function buildUnifiedMesh(
       return { id: object.id, positions, lines, points };
     }
     if (options.operation === 'surface') {
-      const d = describe(splitRestriction(expression).body);
-      if (d.kind !== 'explicit')
+      const restriction = splitRestriction(expression),
+        d = describe(restriction.body),
+        def = definition({ ...o, expression: restriction.body });
+      if (d.kind !== 'explicit' && def?.args?.length !== 1)
         throw new Error('Правило поверхности поддерживает исходную функцию y=f(x)');
-      const f = safeCompile(d.parts[0], false, env),
+      const domain = [restriction.domain, o.domain]
+          .filter(Boolean)
+          .map((c) => `(${c})`)
+          .join(' and '),
+        condition = domain ? safeCompile(domain, false, env) : null;
+      const f = safeCompile(d.kind === 'explicit' ? d.parts[0] : `${def!.name}(x)`, false, env),
         rule = safeCompile(options.rule || 's*cos(y)', false, env),
         n = quality === 'low' ? 28 : 56,
         min = view.x - 4,
@@ -176,6 +184,10 @@ export function buildUnifiedMesh(
         const x = min + ((max - min) * i) / n,
           y = (j / n - 0.5) * options.depth,
           s = f.value({ x });
+        if (condition) {
+          const valid = condition.value({ x, y: s });
+          if (!Number.isFinite(valid) || valid === 0) return [NaN, NaN, NaN];
+        }
         return [x, y, rule.value({ x, y, s })];
       };
       for (let j = 0; j < n; j++)

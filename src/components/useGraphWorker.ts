@@ -52,6 +52,7 @@ export function useGraphWorker(
         const job = pending.current;
         pending.current = null;
         inflight.current = true;
+        setState((s) => ({ ...s, busy: true }));
         activeReason.current = job.reason;
         w.postMessage({ ...job.data, request: ++request.current });
         if (guard.current) clearTimeout(guard.current);
@@ -163,5 +164,5 @@ export function useGraphWorker(
     if (guard.current) clearTimeout(guard.current);
     setState((s) => ({ ...s, busy: false }));
   };
-  return { ...state, cancel };
+  return { ...state, running: inflight.current, cancel };
 }

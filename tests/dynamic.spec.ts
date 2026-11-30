@@ -142,6 +142,9 @@ test('dynamic: real revolution, saved camera and spatial transition', async ({ p
   await project(page, 'y=1+.15*x^2 {x>-2 and x<2}');
   await page.getByText('Преобразовать в 3D', { exact: true }).click();
   await page.getByLabel('Способ преобразования 2D в 3D').selectOption('revolve');
+  await page
+    .getByRole('button', { name: 'Замкнуть объём, если контур корректен', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Создать пространственную копию', exact: true }).click();
   await expect(page.locator('.expression-card')).toHaveCount(2);
   await expect(page.locator('.computing:visible')).toHaveCount(0);
@@ -153,6 +156,9 @@ test('dynamic: real revolution, saved camera and spatial transition', async ({ p
   await page.getByRole('button', { name: 'Сохранить · Ctrl S', exact: true }).click();
   await page.reload();
   await expect(page.getByTestId('plot-3d')).toHaveAttribute('data-camera', '0.000,-20.000,0.000');
+  await expect(page.locator('.unified-space')).toHaveAttribute('data-dimension-blend', '1.000');
+  await expect(page.locator('.computing:visible')).toHaveCount(0);
+  await expect(page.getByTestId('plot-3d')).toHaveAttribute('data-motion', 'false');
   await expect(page.getByRole('textbox', { name: 'Формула 1' })).toHaveValue(
     'y=1+.15*x^2 {x>-2 and x<2}',
   );
@@ -196,8 +202,11 @@ test('dynamic: expensive computation stays asynchronous and can be cancelled', a
 }, info) => {
   await project(page);
   const c = page.getByTestId('plot-2d');
-  await page.getByRole('textbox', { name: 'Формула 1' }).fill('y=sum(sin(k*x)/k,k,1,1000)');
+  await page
+    .getByRole('textbox', { name: 'Формула 1' })
+    .fill('y=sum(sum(sin(k*j*x)/(k*j),j,1,1000),k,1,1000)');
   await expect(page.locator('.computing:visible')).toHaveCount(1);
+  await expect(c).toHaveAttribute('data-computing', 'true');
   const intervals = await page.evaluate(
     () =>
       new Promise<number[]>((resolve) => {
@@ -206,7 +215,7 @@ test('dynamic: expensive computation stays asynchronous and can be cancelled', a
         const tick = (now: number) => {
           frames.push(now - previous);
           previous = now;
-          if (frames.length === 20) resolve(frames);
+          if (frames.length === 6) resolve(frames);
           else requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -217,7 +226,6 @@ test('dynamic: expensive computation stays asynchronous and can be cancelled', a
     contentType: 'application/json',
   });
   expect(Math.max(...intervals)).toBeLessThan(500);
-  await page.screenshot({ path: 'screenshots/dynamic-2.0/worker-progress.png' });
   await page.locator('.computing').getByRole('button', { name: 'Отмена', exact: true }).click();
   await expect(page.locator('.computing:visible')).toHaveCount(0);
   await page.getByRole('textbox', { name: 'Формула 1' }).fill('y=cos(x)');

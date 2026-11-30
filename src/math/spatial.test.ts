@@ -60,7 +60,7 @@ it('extrudes and revolves compatible curves without deleting their source', () =
   }
 });
 it('creates a surface from the source function and a rule', () => {
-  const source = o('y=x^2'),
+  const source = o('y=x^2 {x>0}'),
     derived = {
       ...source,
       id: 'surface',
@@ -84,6 +84,7 @@ it('creates a surface from the source function and a rule', () => {
   expect(mesh.error).toBeUndefined();
   for (let i = 0; i < mesh.positions.length; i += 3) {
     const [x, y, z] = mesh.positions.slice(i, i + 3);
+    expect(x).toBeGreaterThan(0);
     expect(z).toBeCloseTo(x * x + Math.sin(y), 6);
   }
 });

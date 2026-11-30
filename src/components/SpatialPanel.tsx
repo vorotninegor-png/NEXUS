@@ -164,6 +164,7 @@ export function SpatialPanel({ object }: { object: MathObject }) {
           {!derived ? (
             <button
               className="subtle-button full"
+              disabled={state.project.objects.length >= 2000}
               onClick={() => {
                 const expression = def?.args ? `y=${def.name}(x)` : object.expression,
                   newObject = {

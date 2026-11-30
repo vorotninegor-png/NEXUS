@@ -535,6 +535,7 @@ export function Plot2D({
         data-view-y={view.y}
         data-ready={!calculation.busy && calculation.plots.length > 0}
         data-pending={calculation.plots.some((p) => p.pending)}
+        data-computing={calculation.running}
         data-motion={visual.active}
         onPointerDown={(e) => {
           const p = local(e);
