@@ -45,6 +45,9 @@ export class MotionVector {
     this.velocity = target.map(() => 0);
     this.last = now;
   }
+  shiftTime(delta: number) {
+    this.last += delta;
+  }
   sample(now: number) {
     const dt = Math.max(0, (now - this.last) / 1000),
       decay = Math.exp(-this.omega * dt);
@@ -93,7 +96,12 @@ export function motionSettings(
   global?: Partial<MotionSettings>,
   object?: MathObject,
 ): MotionSettings {
-  return { ...DEFAULT_MOTION, ...global, ...object?.animation,enabled:(global?.enabled??true)&&(object?.animation?.enabled??true) };
+  return {
+    ...DEFAULT_MOTION,
+    ...global,
+    ...object?.animation,
+    enabled: (global?.enabled ?? true) && (object?.animation?.enabled ?? true),
+  };
 }
 export function arcLength(points: Vec2[]) {
   let total = 0;
@@ -299,6 +307,12 @@ export class GraphMotion {
         old = this.tracks.get(target.id);
       if (target.pending && old) return;
       if (old && old.target === target) {
+        if (reduced) {
+          old.duration = 0;
+          old.elapsed = 0;
+          old.from = [];
+          return;
+        }
         const was = old.settings;
         if (was.enabled && !settings.enabled) this.finishTrack(old, now);
         else if (old.duration) {

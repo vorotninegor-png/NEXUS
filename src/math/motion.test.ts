@@ -150,3 +150,95 @@ it('pauses in real time and supports reduced motion', () => {
   noMotion.retarget([p], [object], DEFAULT_MOTION, 0, 'edit', true);
   expect(noMotion.sample(0).plots[0]).toBe(p);
 });
+it('preserves visual progress while changing speed and finishes disabled transitions', () => {
+  const m = new GraphMotion(),
+    p = plot([
+      [
+        [0, 0],
+        [2, 2],
+      ],
+    ]);
+  m.retarget([p], [object], DEFAULT_MOTION, 0);
+  const before = m.sample(300).plots[0].segments[0].at(-1)![0];
+  m.retarget([p], [object], { ...DEFAULT_MOTION, appearanceSpeed: 3 }, 300);
+  expect(m.sample(300).plots[0].segments[0].at(-1)![0]).toBeCloseTo(before, 7);
+  m.retarget([p], [object], { ...DEFAULT_MOTION, enabled: false }, 310);
+  expect(m.sample(500).active).toBe(false);
+  expect(m.sample(500).plots[0].segments).toEqual(p.segments);
+});
+it('morph retargeting retains current endpoint velocity', () => {
+  const m = new GraphMotion(),
+    a = plot([
+      [
+        [0, 0],
+        [2, 2],
+      ],
+    ]),
+    b = plot(
+      [
+        [
+          [0, 0],
+          [2, 5],
+        ],
+      ],
+      'y=x^2',
+    ),
+    c = plot(
+      [
+        [
+          [0, 0],
+          [2, 8],
+        ],
+      ],
+      'y=x^3',
+    );
+  m.retarget([a], [object], DEFAULT_MOTION, 0, 'view');
+  m.retarget([b], [object], DEFAULT_MOTION, 100);
+  const y0 = m.sample(340).plots[0].segments[0].at(-1)![1],
+    y1 = m.sample(350).plots[0].segments[0].at(-1)![1];
+  m.retarget([c], [object], DEFAULT_MOTION, 350);
+  const y2 = m.sample(351).plots[0].segments[0].at(-1)![1];
+  expect(((y2 - y1) / (y1 - y0)) * 10).toBeCloseTo(1, 1);
+});
+for (const transition of ['morph', 'collapse', 'split', 'trace', 'crossfade'] as const)
+  it(`finishes ${transition} with finite geometry`, () => {
+    const m = new GraphMotion(),
+      a = plot([
+        [
+          [0, 0],
+          [2, 2],
+        ],
+      ]),
+      b = plot(
+        [
+          [
+            [0, 0],
+            [2, 5],
+          ],
+        ],
+        'y=x^2',
+      );
+    m.retarget([a], [object], DEFAULT_MOTION, 0, 'view');
+    m.retarget([b], [object], { ...DEFAULT_MOTION, transition }, 100);
+    for (let t = 100; t < 900; t += 17)
+      expect(
+        m
+          .sample(t)
+          .plots.flatMap((p) => p.segments.flat().flat())
+          .every(Number.isFinite),
+      ).toBe(true);
+    expect(m.sample(1000).plots[0].segments).toEqual(b.segments);
+  });
+it('retires removed Art layers instead of abruptly deleting them', () => {
+  const m = new GraphMotion(),
+    a = plot([
+      [
+        [0, 0],
+        [2, 2],
+      ],
+    ]);
+  m.retarget([a], [object], DEFAULT_MOTION, 0, 'view');
+  m.retarget([], [], DEFAULT_MOTION, 100);
+  expect(m.sample(200).plots[0].visualOpacity).toBeGreaterThan(0);
+  expect(m.sample(1000).plots).toHaveLength(0);
+});

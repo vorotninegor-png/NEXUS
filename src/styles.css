@@ -3173,8 +3173,16 @@ p {
 .dimension-layer.interactive {
   pointer-events: auto;
 }
-.unified-space{z-index:0;isolation:isolate;}
-.floating-tools,.zoom-controls,.presentation-label,.gesture-hint{z-index:5;}
+.unified-space {
+  z-index: 0;
+  isolation: isolate;
+}
+.floating-tools,
+.zoom-controls,
+.presentation-label,
+.gesture-hint {
+  z-index: 5;
+}
 .graph-warning,
 .graph-notice,
 .motion-caption {

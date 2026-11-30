@@ -125,7 +125,7 @@ export function extractImageContours(
   }
   const curves: FittedCurve[] = [],
     limit = options.mode === 'simple' ? 140 : options.mode === 'balanced' ? 400 : 1000,
-    worldPerPixel = 7 / width;
+    worldPerPixel = 7 / Math.max(width, height);
   let warning: string | undefined;
   groups.forEach((g, index) => {
     const mask = denoise(g.mask, width, height, options.noise),

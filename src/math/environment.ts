@@ -1,5 +1,6 @@
 import { math, normalize, safeCompile, mathError, type MathEnvironment } from './engine';
 import type { MathObject } from '../types';
+import type { MathNode, FunctionNode, SymbolNode } from 'mathjs';
 export interface Definition {
   name: string;
   args: string[] | null;
@@ -100,4 +101,71 @@ export function prepareEnvironment(
   };
   defs.forEach((_d, name) => resolve(name));
   return environment;
+}
+export function expandUserExpression(
+  expression: string,
+  objects: MathObject[],
+  parameters: Record<string, number> = {},
+) {
+  const env = prepareEnvironment(objects, parameters),
+    defs = new Map(
+      objects.flatMap((o) => {
+        const d = definition(o);
+        return d ? [[d.name, d] as const] : [];
+      }),
+    );
+  let visited = 0;
+  const visit = (
+    node: MathNode,
+    bindings: Record<string, MathNode>,
+    stack: string[],
+    locals: Set<string>,
+  ): MathNode => {
+    if (++visited > 6000 || stack.length > 12)
+      throw new Error('Слишком большое или рекурсивное раскрытие пользовательской функции');
+    if (node.type === 'SymbolNode') {
+      const name = (node as SymbolNode).name;
+      if (bindings[name]) return bindings[name].cloneDeep();
+      if (!locals.has(name) && Object.hasOwn(env.variables, name))
+        return new math.ConstantNode(env.variables[name]);
+      return node;
+    }
+    if (node.type === 'FunctionNode') {
+      const fn = node as FunctionNode,
+        name = fn.fn.name as string,
+        d = defs.get(name);
+      if (d?.args) {
+        if (env.errors[d.id]) throw new Error(env.errors[d.id]);
+        if (stack.includes(name)) throw new Error('Циклическая пользовательская функция');
+        if (d.args.length !== fn.args.length)
+          throw new Error(`Функции ${name} требуется ${d.args.length} аргументов`);
+        const args = fn.args.map((a) => visit(a, bindings, stack, locals)),
+          next = Object.fromEntries(d.args.map((a, i) => [a, args[i]]));
+        return visit(math.parse(d.body), next, [...stack, name], new Set([...locals, ...d.args]));
+      }
+      if (['diff', 'integral', 'sum', 'prod'].includes(name) && fn.args[1]?.type === 'SymbolNode') {
+        const bound = (fn.args[1] as SymbolNode).name,
+          next = new Set([...locals, bound]),
+          bodyBindings = { ...bindings };
+        delete bodyBindings[bound];
+        return new math.FunctionNode(
+          name,
+          fn.args.map((a, i) =>
+            i === 1
+              ? a
+              : visit(a, i === 0 ? bodyBindings : bindings, stack, i === 0 ? next : locals),
+          ),
+        );
+      }
+    }
+    return node.map((child) => visit(child, bindings, stack, locals));
+  };
+  const expanded = visit(
+    math.parse(normalize(expression)),
+    {},
+    [],
+    new Set(['x', 'y', 'z']),
+  ).toString();
+  safeCompile(expanded);
+  return expanded;
 }

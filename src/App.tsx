@@ -671,7 +671,8 @@ export default function App() {
       },
       settings: {
         ...p.settings,
-        grid:false,labels:false,
+        grid: false,
+        labels: false,
         motion: { ...DEFAULT_MOTION, ...p.settings.motion, ...ART_MOTION },
       },
     }));
@@ -711,12 +712,14 @@ export default function App() {
       }
       if (kind === 'webm') {
         if (recordRef.current) return;
-        const canvas = document.querySelector<HTMLCanvasElement>('.plot-host canvas');
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          `[data-testid="plot-${project.mode}"]`,
+        );
         if (!canvas) throw new Error('Сцена ещё не готова');
         const { recordCanvas } = await import('./lib/video');
         const recording = recordCanvas(
           canvas,
-          Math.max(1100, (timelineDuration * 1000) / speed + 250),
+          Math.min(120000, Math.max(1100, (timelineDuration * 1000) / speed + 250)),
           settings.theme === 'dark',
         );
         recordRef.current = recording;
@@ -874,7 +877,7 @@ export default function App() {
             active={tab === 'expressions'}
             onClick={() => {
               setTab('expressions');
-              s.change(p=>({...p,workspace:'graph'}));
+              s.change((p) => ({ ...p, workspace: 'graph' }));
               setLeftOpen(true);
             }}
           >
@@ -1055,7 +1058,7 @@ export default function App() {
                             className="expression-input"
                             aria-label={`Формула ${index + 1}`}
                             value={o.expression}
-                            maxLength={/^\s*compound\(/.test(o.expression)?24000:4000}
+                            maxLength={/^\s*compound\(/.test(o.expression) ? 24000 : 4000}
                             spellCheck={false}
                             onFocus={() => s.change((p) => p)}
                             onChange={(e) =>
@@ -1792,7 +1795,7 @@ export default function App() {
               : t('Качество: высокое', 'Quality: high')}
         </span>
         <button onClick={() => setModal('help')}>
-          NEXUS <b>v0.2</b>
+          NEXUS <b>v2.0</b>
         </button>
       </footer>
       <div className="mobile-dock">
@@ -1956,7 +1959,7 @@ export default function App() {
                   ['csv', 'CSV', 'Значения y=f(x), −10…10'],
                   ['latex', 'LaTeX', 'Математические выражения'],
                   ['glb', 'GLB', 'Трёхмерная геометрия'],
-                  ['webm', 'WebM', 'Анимация · 8 секунд'],
+                  ['webm', 'WebM', 'Анимация · до 120 секунд'],
                 ].map(([id, label, description]) => (
                   <button
                     key={id}
@@ -2155,9 +2158,10 @@ export default function App() {
               <div className="notice">
                 <Info size={18} />
                 <p>
-                  NEXUS v0.2. Не все пункты полной спецификации реализованы. Базовый рукописный ввод
-                  распознаёт отдельные символы. Неявные поверхности ограничены кубом −5…5. Численный
-                  анализ может пропускать кратные корни. Подробный статус — в DEVELOPMENT.md.
+                  NEXUS 2.0. Art приближает геометрию штрихов и изображений; исходные уравнения не
+                  восстанавливаются точно. Ввод формул от руки распознаёт отдельные символы. Неявные
+                  поверхности ограничены кубом −5…5. Численный анализ может пропускать кратные
+                  корни. Подробный статус — в DEVELOPMENT.md.
                 </p>
               </div>
               <a

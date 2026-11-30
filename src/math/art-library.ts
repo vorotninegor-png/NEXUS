@@ -38,9 +38,10 @@ function item(
     dimension: '2d',
   };
 }
-const circle = (x: number, y: number, r: number) => `(x-(${x}))^2+(y-(${y}))^2=${r * r}`;
+const round = (n: number) => Number(n.toPrecision(9));
+const circle = (x: number, y: number, r: number) => `(x-(${x}))^2+(y-(${y}))^2=${round(r * r)}`;
 const ellipse = (x: number, y: number, a: number, b: number) =>
-  `(x-(${x}))^2/${a * a}+(y-(${y}))^2/${b * b}=1`;
+  `(x-(${x}))^2/${round(a * a)}+(y-(${y}))^2/${round(b * b)}=1`;
 export const ART_CATALOG = [
   { id: 'cat', name: 'Кот', description: 'Окружности, эллипсы и несколько точных линий' },
   { id: 'heart', name: 'Сердце', description: 'Параметрическая кривая с тригонометрией' },

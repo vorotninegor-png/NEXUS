@@ -11,7 +11,7 @@ self.onmessage = async (
     quality: string;
     request?: number;
     view?: Viewport;
-    type?:'cancel';
+    type?: 'cancel';
   }>,
 ) => {
   const token = ++current,
@@ -19,13 +19,14 @@ self.onmessage = async (
     all = d.allObjects || d.objects,
     env = prepareEnvironment(all, d.scope, 8000),
     meshes = [];
-  if(d.type==='cancel')return;
-  const visible=d.objects.filter(o=>o.visible);
-  for (const [i,o] of visible.entries()) {
+  if (d.type === 'cancel') return;
+  const visible = d.objects.filter((o) => o.visible);
+  for (const [i, o] of visible.entries()) {
     if (token !== current) return;
     meshes.push(buildUnifiedMesh(o, all, d.scope, d.quality, env, d.view, graphObject));
-    self.postMessage({request:d.request,phase:'progress',done:i+1,total:visible.length});
+    self.postMessage({ request: d.request, phase: 'progress', done: i + 1, total: visible.length });
     await new Promise((r) => setTimeout(r, 0));
   }
-  if (token === current) self.postMessage({request:d.request,phase:'complete', meshes, variables: env.variables });
+  if (token === current)
+    self.postMessage({ request: d.request, phase: 'complete', meshes, variables: env.variables });
 };

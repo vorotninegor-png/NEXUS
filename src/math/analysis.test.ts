@@ -17,6 +17,25 @@ it('differentiates, integrates and expands from actual symbolic expressions', ()
     exact: false,
   });
 });
+it('differentiates nested user functions and their declared constants', () => {
+  const objects = ['a=3', 'f(t)=a*t^2', 'g(u)=f(u)+sin(u)'].map((expression, i) => ({
+    id: String(i),
+    name: 'Функция',
+    expression,
+    color: '#ab8bfa',
+    visible: true,
+    opacity: 1,
+    width: 2,
+  }));
+  const result = runAnalysis(request('derivative', { expression: 'y=g(x)', objects })) as {
+    expression: string;
+  };
+  expect(result.expression).toContain('6');
+  const integral = runAnalysis(
+    request('integral', { expression: 'y=f(x)', a: 0, b: 1, objects }),
+  ) as { value: number };
+  expect(integral.value).toBeCloseTo(1, 8);
+});
 it('computes symbolic and numerical limits', () => {
   expect(runAnalysis(request('limit', { expression: 'y=sin(x)/x' }))).toMatchObject({
     exact: true,

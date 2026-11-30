@@ -1,5 +1,5 @@
 import { all, create, type MathNode } from 'mathjs';
-import {zeroCrossing} from './zero-crossing';
+import { zeroCrossing } from './zero-crossing';
 import type { MathObject, PlotData, Vec2, Viewport } from '../types';
 export const math = create(all, { number: 'number', predictable: true });
 export function mathError(error: unknown): string {
@@ -478,8 +478,14 @@ export function plotObject(
           for (let k = 0; k < 4; k++) {
             const l = (k + 1) % 4;
             if (Number.isFinite(vs[k]) && Number.isFinite(vs[l]) && vs[k] >= 0 !== vs[l] >= 0) {
-              const t = zeroCrossing(vs[k],vs[l],t=>fn({...scope,x:ps[k][0]+t*(ps[l][0]-ps[k][0]),y:ps[k][1]+t*(ps[l][1]-ps[k][1])}));
-              if(t===null)continue;
+              const t = zeroCrossing(vs[k], vs[l], (t) =>
+                fn({
+                  ...scope,
+                  x: ps[k][0] + t * (ps[l][0] - ps[k][0]),
+                  y: ps[k][1] + t * (ps[l][1] - ps[k][1]),
+                }),
+              );
+              if (t === null) continue;
               edges.push([
                 ps[k][0] + t * (ps[l][0] - ps[k][0]),
                 ps[k][1] + t * (ps[l][1] - ps[k][1]),

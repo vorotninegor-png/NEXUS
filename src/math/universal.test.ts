@@ -130,4 +130,17 @@ suite('Graph engine requested expressions', () => {
     expect(plot.pending).toBe(true);
     expect(plot.error).toBeTruthy();
   });
+  it('does not mistake an implicit pole for an independent curve', () => {
+    const o = object('1/(x-.013)=0'),
+      p = graphObject(o, view, 800, 600, prepareEnvironment([o], {}));
+    expect(p.error).toBeUndefined();
+    expect(p.segments).toHaveLength(0);
+  });
+  it('clips Bezier and table geometry by domain constraints', () => {
+    const o = { ...object('bezier((-2,-2),(0,3),(2,-1))'), domain: 'x>0' },
+      p = graphObject(o, view, 800, 600, prepareEnvironment([o], {}));
+    expect(p.error).toBeUndefined();
+    expect(p.segments.flat().every((p) => p[0] > -1e-4)).toBe(true);
+    expect(p.segments.length).toBeGreaterThan(0);
+  });
 });

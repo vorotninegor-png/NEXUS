@@ -153,6 +153,8 @@ export function buildUnifiedMesh(
       lines: number[][] = [],
       points: number[] = [];
     const add = (a: V3, b: V3, c: V3) => {
+      if (positions.length > 1800000)
+        throw new Error('Достигнут бюджет треугольников. Уменьшите качество или число контуров.');
       if ([...a, ...b, ...c].every(Number.isFinite)) positions.push(...a, ...b, ...c);
     };
     if (options.operation === 'place') {
@@ -186,6 +188,32 @@ export function buildUnifiedMesh(
           add(a, c, d);
         }
       return { id: object.id, positions };
+    }
+    if (options.solid && plot.segments.length > 1)
+      throw new Error(
+        'Объёмное заполнение поддерживает один простой контур. Для отверстий и нескольких ветвей используйте поверхность.',
+      );
+    if (options.solid && options.operation === 'revolve') {
+      const [u, v] = basis(options),
+        n = cross3(u, v),
+        axis: V3 = options.axis === 'x' ? [1, 0, 0] : options.axis === 'y' ? [0, 1, 0] : [0, 0, 1];
+      if (Math.abs(n.reduce((s, a, i) => s + a * axis[i], 0)) > 1e-7)
+        throw new Error(
+          'Для тела вращения ось должна лежать в плоскости исходной кривой. Отключите объём для произвольной поверхности.',
+        );
+      const perpendicular = cross3(axis, n),
+        r = plot.segments
+          .flat()
+          .map((p) =>
+            placePoint(p, options).reduce(
+              (s, a, i) => s + (a - options.origin[i]) * perpendicular[i],
+              0,
+            ),
+          );
+      if (Math.min(...r) < -1e-6 && Math.max(...r) > 1e-6)
+        throw new Error(
+          'Контур пересекает ось вращения. Для корректного тела оставьте одну сторону оси ограничением области.',
+        );
     }
     for (const raw of plot.segments) {
       if (raw.length < 2) continue;
@@ -263,9 +291,19 @@ export function buildUnifiedMesh(
           }
         }
         if (options.solid && total < Math.PI * 2 - 0.001) {
+          const [u, v] = basis(options),
+            axisIndex = options.axis === 'x' ? 0 : options.axis === 'y' ? 1 : 2;
+          const project = (point: V3): Vec2 => {
+            const q = [...options.origin] as V3;
+            q[axisIndex] = point[axisIndex];
+            return [
+              u.reduce((s, a, i) => s + (q[i] - options.origin[i]) * a, 0),
+              v.reduce((s, a, i) => s + (q[i] - options.origin[i]) * a, 0),
+            ];
+          };
           const face = closed
               ? curve.slice(0, -1)
-              : [...curve, [curve.at(-1)![0], 0] as Vec2, [curve[0][0], 0] as Vec2],
+              : [...curve, project(embedded.at(-1)!), project(embedded[0])],
             vertices = face.map((p) => placePoint(p, options)),
             triangles = ShapeUtils.triangulateShape(
               face.map((p) => new Vector2(...p)),

@@ -2,6 +2,7 @@ import { approximateStroke, type FitOptions, type FittedCurve } from './fit';
 import { extractImageContours, type ImageOptions } from './image-contours';
 import { ART_CATALOG, createArt } from './art-library';
 import { computeGraphs } from './universal';
+import { approximationError } from './approximation-error';
 import type { MathObject, Vec2 } from '../types';
 function preview(curves: FittedCurve[]) {
   const objects: MathObject[] = curves.map((c, i) => ({
@@ -14,7 +15,19 @@ function preview(curves: FittedCurve[]) {
     opacity: 1,
     width: 2,
   }));
-  return computeGraphs(objects, { x: 0, y: 0, scale: 90, ratio: 1 }, 700, 440, {}, 'low');
+  let maxX = 0,
+    maxY = 0;
+  curves.forEach((c) =>
+    c.points.forEach((p) => {
+      maxX = Math.max(maxX, Math.abs(p[0]));
+      maxY = Math.max(maxY, Math.abs(p[1]));
+    }),
+  );
+  const scale = Math.min(90, 320 / Math.max(1, maxX), 200 / Math.max(1, maxY));
+  return {
+    plots: computeGraphs(objects, { x: 0, y: 0, scale, ratio: 1 }, 700, 440, {}, 'low'),
+    previewScale: scale,
+  };
 }
 self.onmessage = (
   e: MessageEvent<{
@@ -67,11 +80,23 @@ self.onmessage = (
       result = extractImageContours(d.pixels!, d.width!, d.height!, d.options, (done, total) =>
         self.postMessage({ request: d.request, phase: 'progress', done, total }),
       );
+    if (result.curves.length > 1200) {
+      result.curves = result.curves.slice(0, 1200);
+      result.warning = 'Достигнут бюджет 1200 кривых. Уменьшите число штрихов или детализацию.';
+    }
+    const rendered = preview(result.curves);
+    for (let i = 0; i < result.curves.length; i++) {
+      const p = rendered.plots[i];
+      if (p && !p.error) {
+        const error = approximationError(result.curves[i].points, p.segments);
+        if (error !== null) result.curves[i].error = error;
+      }
+    }
     self.postMessage({
       request: d.request,
       phase: 'complete',
       ...result,
-      plots: preview(result.curves),
+      ...rendered,
     });
   } catch (error) {
     self.postMessage({

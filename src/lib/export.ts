@@ -1,5 +1,6 @@
 import type { Project } from '../types';
 import { explicit } from '../math/engine';
+import { prepareEnvironment } from '../math/environment';
 import { toTex } from '../components/MathText';
 export function download(content: BlobPart, name: string, type = 'application/json') {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -14,9 +15,10 @@ export function exportJSON(project: Project) {
 }
 export function exportCSV(project: Project) {
   const scope = Object.fromEntries(project.parameters.map((p) => [p.name, p.value]));
+  const env = prepareEnvironment(project.objects, scope);
   const functions = project.objects.flatMap((o) => {
     try {
-      return [{ o, fn: explicit(o.expression, scope) }];
+      return [{ o, fn: explicit(o.expression, scope, project.settings.radians, env) }];
     } catch {
       return [];
     }

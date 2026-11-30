@@ -88,12 +88,15 @@ export function bezierPoint(points: Vec2[], t: number): Vec2 {
   return p[0];
 }
 export function splinePoint(points: Vec2[], t: number): Vec2 {
+  const closed =
+    points.length > 3 &&
+    Math.hypot(points[0][0] - points.at(-1)![0], points[0][1] - points.at(-1)![1]) < 1e-8;
   const index = Math.min(points.length - 2, Math.floor(t)),
     u = t - index,
-    p0 = points[Math.max(0, index - 1)],
+    p0 = points[index === 0 && closed ? points.length - 2 : Math.max(0, index - 1)],
     p1 = points[index],
     p2 = points[index + 1],
-    p3 = points[Math.min(points.length - 1, index + 2)];
+    p3 = points[closed && index + 2 >= points.length ? 1 : Math.min(points.length - 1, index + 2)];
   return [0, 1].map(
     (k) =>
       0.5 *
@@ -221,6 +224,7 @@ export function graphObject(
     if (command) {
       const name = command[1],
         parts = splitTop(command[2]);
+      const finishCommand = (plot: PlotData) => finish(clipDomain(plot, o.domain, env), object);
       if (name === 'compound') {
         if (parts.length > 128 || parts.some((p) => /\bcompound\(/.test(p)))
           throw new Error('Составной контур: до 128 простых кривых без вложенных compound');
@@ -237,30 +241,24 @@ export function graphObject(
         );
         const error = children.find((p) => p.error)?.error;
         if (error) throw new Error(error);
-        return finish(
-          {
-            ...result,
-            segments: children.flatMap((p) => p.segments),
-            closed: true,
-            structure: 'closed',
-          },
-          object,
-        );
+        return finishCommand({
+          ...result,
+          segments: children.flatMap((p) => p.segments),
+          closed: true,
+          structure: 'closed',
+        });
       }
       if (['table', 'bezier', 'spline'].includes(name)) {
         const points = pointsFromArgs(parts, env);
         if (points.length < 1 || points.length > 2000)
           throw new Error('Таблица поддерживает 1…2000 точек');
         if (name === 'table')
-          return finish(
-            {
-              ...result,
-              points,
-              segments: object.fill && points.length > 2 ? [[...points, points[0]]] : [],
-              structure: 'point',
-            },
-            object,
-          );
+          return finishCommand({
+            ...result,
+            points,
+            segments: object.fill && points.length > 2 ? [[...points, points[0]]] : [],
+            structure: 'point',
+          });
         if (points.length < 2 || (name === 'bezier' && points.length > 32))
           throw new Error('Безье: 2…32 опорные точки; сплайн: минимум 2');
         const n = Math.min(4000, Math.max(160, points.length * 60));
@@ -271,10 +269,12 @@ export function graphObject(
         );
         const closed =
           Math.hypot(points[0][0] - points.at(-1)![0], points[0][1] - points.at(-1)![1]) < 1e-7;
-        return finish(
-          { ...result, segments: [curve], structure: closed ? 'closed' : 'curve', closed },
-          object,
-        );
+        return finishCommand({
+          ...result,
+          segments: [curve],
+          structure: closed ? 'closed' : 'curve',
+          closed,
+        });
       }
       if (name === 'field') {
         if (parts.length < 2) throw new Error('field(P(x,y),Q(x,y),шаг)');
@@ -309,7 +309,7 @@ export function graphObject(
               ],
             );
           }
-        return finish({ ...result, segments, structure: 'field' }, object);
+        return finishCommand({ ...result, segments, structure: 'field' });
       }
       if (name === 'mandelbrot' || name === 'julia') {
         const w = Math.min(600, Math.ceil(width / (quality === 'low' ? 4 : 2))),
@@ -459,6 +459,64 @@ function finish(plot: PlotData, o: MathObject): PlotData {
     fill: plot.fill?.map((s) => s.map((p) => transformPoint(p, o.transform))),
     anchor: plot.anchor ? transformPoint(plot.anchor, o.transform) : undefined,
   };
+}
+export function clipDomain(
+  plot: PlotData,
+  domain: string | undefined,
+  env: MathEnvironment,
+): PlotData {
+  if (!domain) return plot;
+  const condition = safeCompile(domain, false, env),
+    valid = (p: Vec2) => {
+      const v = condition.value({ x: p[0], y: p[1] });
+      return Number.isFinite(v) && v !== 0;
+    },
+    segments: Vec2[][] = [];
+  let cut = false;
+  const boundary = (a: Vec2, b: Vec2) => {
+    const av = valid(a);
+    let lo = 0,
+      hi = 1;
+    for (let k = 0; k < 20; k++) {
+      const t = (lo + hi) / 2,
+        p: Vec2 = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      if (valid(p) === av) lo = t;
+      else hi = t;
+    }
+    const t = (lo + hi) / 2;
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] as Vec2;
+  };
+  for (const source of plot.segments) {
+    let current: Vec2[] = [];
+    const points =
+      source.length === 2
+        ? Array.from(
+            { length: 33 },
+            (_, i) =>
+              [
+                source[0][0] + ((source[1][0] - source[0][0]) * i) / 32,
+                source[0][1] + ((source[1][1] - source[0][1]) * i) / 32,
+              ] as Vec2,
+          )
+        : source;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i],
+        v = valid(p);
+      if (v) {
+        if (!current.length && i > 0) current.push(boundary(points[i - 1], p));
+        current.push(p);
+      } else {
+        cut = true;
+        if (current.length) {
+          current.push(boundary(points[i - 1], p));
+          if (current.length > 1) segments.push(current);
+          current = [];
+        }
+      }
+    }
+    if (current.length > 1) segments.push(current);
+  }
+  return { ...plot, segments, points: plot.points?.filter(valid), closed: plot.closed && !cut };
 }
 function systemPlot(
   parts: string[],

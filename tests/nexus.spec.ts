@@ -60,7 +60,7 @@ test('analysis, matrix algebra, export and import run real algorithms', async ({
 test('3D surface, camera, animation and sections', async ({ page }) => {
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.getByTestId('plot-3d')).toBeVisible();
-  await expect(page.locator('.computing')).not.toBeVisible();
+  await expect(page.locator('.computing:visible')).toHaveCount(0);
   await page.getByRole('slider', { name: 'Временная шкала', exact: true }).fill('1');
   await page.locator('.nav-cube').getByRole('button', { name: 'Z', exact: true }).click();
   await page.locator('.nav-cube').getByRole('button', { name: 'XYZ', exact: true }).click();
@@ -202,7 +202,7 @@ test('PNG/SVG/GLB files contain actual scene data and projects import', async ({
     'Импортированный проект',
   );
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await expect(page.locator('.computing')).not.toBeVisible();
+  await expect(page.locator('.computing:visible')).toHaveCount(0);
   await page.getByRole('slider', { name: 'Временная шкала', exact: true }).fill('1');
   await page.getByRole('button', { name: 'Экспорт', exact: true }).click();
   pending = page.waitForEvent('download');
@@ -228,7 +228,7 @@ test('WebM animation export contains a real video stream', async ({ page }) => {
   await page.getByRole('combobox', { name: 'Скорость анимации' }).selectOption('5');
   await page.getByRole('button', { name: 'Экспорт', exact: true }).click();
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'WebM Анимация · 8 секунд' }).click();
+  await page.getByRole('button', { name: 'WebM Анимация · до 120 секунд' }).click();
   const file = await pending,
     stream = await file.createReadStream(),
     bytes = await readStream(stream!);
@@ -263,8 +263,8 @@ test('3D coefficients, contour display, rotated section and unified objects rema
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.getByTestId('plot-3d')).toBeVisible();
   await page.getByRole('textbox', { name: 'Формула 1' }).fill('z=a*sin(x)*cos(y)');
-  await expect(page.getByRole('slider',{name:'Параметр a',exact:true})).toHaveValue('2.2');
-  await expect(page.locator('.computing')).not.toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Параметр a', exact: true })).toHaveValue('2.2');
+  await expect(page.locator('.computing:visible')).toHaveCount(0);
   await page.getByRole('slider', { name: 'Временная шкала', exact: true }).fill('1');
   const canvas = page.getByTestId('plot-3d'),
     before = await canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
@@ -283,7 +283,7 @@ test('3D coefficients, contour display, rotated section and unified objects rema
   await expect(page.locator('.canvas-error,.expression-error')).toHaveCount(0);
   await page.getByRole('button', { name: '2D', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Формула 1' })).toHaveValue('z=a*sin(x)*cos(y)');
-  await expect(page.getByRole('slider',{name:'Параметр a',exact:true})).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Параметр a', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 844, height: 390 });
   expect(
     await page.evaluate(

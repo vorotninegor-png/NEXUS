@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MathObject, MotionSettings, PlotData } from '../types';
 import { GraphMotion, DEFAULT_MOTION, easing, revealPlot } from '../math/motion';
+import { useReducedMotion } from './useReducedMotion';
 export function useGraphMotion(
   targets: PlotData[],
   objects: MathObject[],
@@ -19,8 +20,7 @@ export function useGraphMotion(
     }),
     lastEnabled = useRef(enabled),
     clock = useRef({ time: performance.now(), speed: 1 });
-  const reduced =
-    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = useReducedMotion();
   const objectMotion = JSON.stringify(objects.map((o) => [o.id, o.animation]));
   const speedRef = useRef(speed);
   speedRef.current = speed;

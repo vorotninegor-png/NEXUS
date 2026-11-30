@@ -3,7 +3,7 @@ import { useStore, makeObject } from '../state/store';
 import { describe, explicit, roots, safeCompile, splitTop } from '../math/engine';
 import { useGraphWorker } from './useGraphWorker';
 import { useGraphMotion } from './useGraphMotion';
-import {prepareEnvironment} from '../math/environment';
+import { prepareEnvironment } from '../math/environment';
 import type { Vec2, Viewport } from '../types';
 import type { GeometryFeature } from '../math/geometry';
 export interface AnalysisOverlay {
@@ -273,6 +273,10 @@ export function Plot2D({
         }
         ctx.globalAlpha = opacity;
         ctx.drawImage(bitmap, 0, 0, size.w, size.h);
+        bitmap.dataset.exportUri ||= bitmap.toDataURL('image/png');
+        svg.push(
+          `<image href="${bitmap.dataset.exportUri}" width="${size.w}" height="${size.h}" opacity="${opacity}"/>`,
+        );
         ctx.globalAlpha = 1;
         continue;
       }
@@ -366,7 +370,9 @@ export function Plot2D({
           opacity,
         );
       }
-      for (const p of (project.workspace==='art'&&plot.segments.length?[]:plot.points || [])) {
+      for (const p of project.workspace === 'art' && plot.segments.length
+        ? []
+        : plot.points || []) {
         ctx.globalAlpha = opacity;
         if (!p.every(Number.isFinite)) continue;
         const pos = screen(p);
@@ -379,11 +385,12 @@ export function Plot2D({
         ctx.stroke();
         ctx.font = '13px Segoe UI';
         ctx.fillStyle = o.color;
-        if(settings.labels)ctx.fillText(
-          `(${p.map((n) => Number(n.toFixed(2))).join('; ')})`,
-          pos[0] + 12,
-          pos[1] - 12,
-        );
+        if (settings.labels)
+          ctx.fillText(
+            `(${p.map((n) => Number(n.toFixed(2))).join('; ')})`,
+            pos[0] + 12,
+            pos[1] - 12,
+          );
         svg.push(
           `<circle cx="${pos[0]}" cy="${pos[1]}" r="5" fill="${o.color}" opacity="${opacity}"/>`,
         );
@@ -392,22 +399,25 @@ export function Plot2D({
     }
     // Roots and intersections are calculated from the actual functions.
     if (tool === 'inspect') {
-      const env=prepareEnvironment(project.objects,scope,150);
+      const env = prepareEnvironment(project.objects, scope, 150);
       const functions = project.objects.filter(
         (o) => o.visible && !o.kind && describe(o.expression).kind === 'explicit',
       );
       const interests: Vec2[] = [];
-      try{for (const o of functions) {
-        const f = explicit(o.expression, scope, settings.radians,env);
-        roots(f, xmin, xmax, 250).forEach((x) => interests.push([x, 0]));
-      }
-      for (let i = 0; i < functions.length; i++)
-        for (let j = i + 1; j < functions.length; j++) {
-          const f = explicit(functions[i].expression, scope, settings.radians,env),
-            g = explicit(functions[j].expression, scope, settings.radians,env);
-          roots((x) => f(x) - g(x), xmin, xmax, 220).forEach((x) => interests.push([x, f(x)]));
+      try {
+        for (const o of functions) {
+          const f = explicit(o.expression, scope, settings.radians, env);
+          roots(f, xmin, xmax, 250).forEach((x) => interests.push([x, 0]));
         }
-      }catch{/* Invalid or expensive expressions keep their last valid drawing. */}
+        for (let i = 0; i < functions.length; i++)
+          for (let j = i + 1; j < functions.length; j++) {
+            const f = explicit(functions[i].expression, scope, settings.radians, env),
+              g = explicit(functions[j].expression, scope, settings.radians, env);
+            roots((x) => f(x) - g(x), xmin, xmax, 220).forEach((x) => interests.push([x, f(x)]));
+          }
+      } catch {
+        /* Invalid or expensive expressions keep their last valid drawing. */
+      }
       for (const p of interests) {
         const pos = screen(p);
         ctx.beginPath();
@@ -698,7 +708,7 @@ export function Plot2D({
         <div className="motion-caption">
           Визуальный переход · промежуточные кадры не являются точным графиком
           <button onClick={() => setTransitionPaused((p) => !p)}>
-            {transitionPaused ? 'Продолжить' : 'Пауза перехода'}
+            {transitionPaused ? 'Продолжить переход' : 'Пауза перехода'}
           </button>
         </div>
       )}

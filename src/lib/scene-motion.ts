@@ -32,6 +32,22 @@ function equal(a: ArrayLike<number>, b: ArrayLike<number>) {
   return true;
 }
 export class SceneMotion {
+  pausedAt: number | null = null;
+  pause(group: THREE.Group, paused: boolean) {
+    const now = performance.now();
+    if (paused && this.pausedAt === null) {
+      this.update(group, now);
+      this.pausedAt = now;
+    } else if (!paused && this.pausedAt !== null) {
+      const delta = now - this.pausedAt;
+      for (const root of group.children) {
+        (root.userData.fade as MotionVector | undefined)?.shiftTime(delta);
+        (root.userData.geometryMotion as MotionVector | undefined)?.shiftTime(delta);
+        if (root.userData.started) root.userData.started += delta;
+      }
+      this.pausedAt = null;
+    }
+  }
   reconcile(
     group: THREE.Group,
     previous: THREE.Object3D[],
@@ -40,7 +56,7 @@ export class SceneMotion {
     enabled: boolean,
     errors: Record<string, string>,
   ) {
-    const now = performance.now(),
+    const now = this.pausedAt ?? performance.now(),
       reduced = !enabled || matchMedia('(prefers-reduced-motion: reduce)').matches,
       old = new Map<string, THREE.Object3D>(),
       counts = new Map<string, number>();
@@ -143,6 +159,7 @@ export class SceneMotion {
     }
   }
   update(group: THREE.Group, now: number) {
+    if (this.pausedAt !== null) return false;
     let active = false;
     for (const root of [...group.children]) {
       const fade = root.userData.fade as MotionVector | undefined;

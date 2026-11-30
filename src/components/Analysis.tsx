@@ -155,6 +155,7 @@ export function Analysis({
               type: operation,
               expression: object?.expression,
               scope: Object.fromEntries(project.parameters.map((p) => [p.name, p.value])),
+              objects: project.objects,
               a,
               b,
               order,

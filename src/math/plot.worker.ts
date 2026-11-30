@@ -1,5 +1,5 @@
 import { graphObject } from './universal';
-import { prepareEnvironment } from './environment';
+import { prepareEnvironment, definition } from './environment';
 import type { MathObject, PlotData, Viewport } from '../types';
 interface Job {
   request: number;
@@ -26,7 +26,9 @@ self.onmessage = async (e: MessageEvent<Job>) => {
   if (d.type === 'cancel') return;
   const start = performance.now(),
     env = prepareEnvironment(d.objects, d.scope),
-    signature = hash(JSON.stringify([d.objects.map((o) => o.expression), d.scope])),
+    signature = hash(
+      JSON.stringify([d.objects.filter((o) => definition(o)).map((o) => o.expression), d.scope]),
+    ),
     base = JSON.stringify([d.view, d.width, d.height, d.quality, d.radians, signature]),
     plots: PlotData[] = [];
   let vertices = 0;

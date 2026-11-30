@@ -1,5 +1,12 @@
-import { describe, normalize, safeCompile, splitTop, type MathEnvironment } from './engine';
-import {zeroCrossing} from './zero-crossing';
+import {
+  describe,
+  normalize,
+  safeCompile,
+  splitTop,
+  splitRestriction,
+  type MathEnvironment,
+} from './engine';
+import { zeroCrossing } from './zero-crossing';
 import type { MathObject, MeshData } from '../types';
 const tetra = [
   [0, 5, 1, 6],
@@ -30,7 +37,18 @@ export function buildMesh(
   if (o.kind) return { id: o.id, positions, error: 'Рисунки и подписи отображаются в режиме 2D' };
   try {
     const compile = (text: string) => safeCompile(text, false, environment);
-    const text = normalize(o.expression),
+    const restricted = splitRestriction(o.expression),
+      domain = [restricted.domain, o.domain]
+        .filter(Boolean)
+        .map((c) => `(${c})`)
+        .join(' and '),
+      condition = domain ? compile(domain) : null;
+    const within = (p: V, variables: Record<string, number> = {}) => {
+      if (!condition) return true;
+      const value = condition.value({ ...scope, ...variables, x: p[0], y: p[1], z: p[2] });
+      return Number.isFinite(value) && value !== 0;
+    };
+    const text = normalize(restricted.body),
       d = describe(text),
       bound = 5;
     const add = (a: V, b: V, c: V) => {
@@ -64,15 +82,17 @@ export function buildMesh(
           v = limits[2] + ((limits[3] - limits[2]) * j) / n;
         if (revolve) {
           const radius = f[0].value({ ...scope, x: u, t: u });
-          return [radius * Math.cos(v), radius * Math.sin(v), u];
+          const p: V = [radius * Math.cos(v), radius * Math.sin(v), u];
+          return within(p, { u, v }) ? p : [NaN, NaN, NaN];
         }
-        return param
+        const point: V = param
           ? [
               f[0].value({ ...scope, u, v }),
               f[1].value({ ...scope, u, v }),
               f[2].value({ ...scope, u, v }),
             ]
           : [u, v, f[0].value({ ...scope, x: u, y: v })];
+        return within(point, { u, v }) ? point : [NaN, NaN, NaN];
       };
       for (let j = 0; j < n; j++)
         for (let i = 0; i < n; i++) {
@@ -80,7 +100,11 @@ export function buildMesh(
             b = at(i + 1, j),
             c = at(i + 1, j + 1),
             e = at(i, j + 1);
-          if ([a, b, c, e].every((p) => Math.abs(p[2]) <= bound * 2)) {
+          if (
+            [a, b, c, e, at(i + 0.5, j + 0.5)].every(
+              (p) => p.every(Number.isFinite) && Math.abs(p[2]) <= bound * 2,
+            )
+          ) {
             add(a, b, c);
             add(a, c, e);
           }
@@ -90,16 +114,23 @@ export function buildMesh(
         n = quality === 'low' ? 19 : 32,
         step = (bound * 2) / n;
       const values = new Float64Array((n + 1) ** 3);
+      const edgeCache = new Map<number, V>();
       const index = (i: number, j: number, k: number) => (k * (n + 1) + j) * (n + 1) + i;
       for (let k = 0; k <= n; k++)
         for (let j = 0; j <= n; j++)
           for (let i = 0; i <= n; i++)
-            values[index(i, j, k)] = f.value({
-              ...scope,
-              x: -bound + i * step,
-              y: -bound + j * step,
-              z: -bound + k * step,
-            });
+            values[index(i, j, k)] = within([
+              -bound + i * step,
+              -bound + j * step,
+              -bound + k * step,
+            ])
+              ? f.value({
+                  ...scope,
+                  x: -bound + i * step,
+                  y: -bound + j * step,
+                  z: -bound + k * step,
+                })
+              : NaN;
       for (let k = 0; k < n; k++)
         for (let j = 0; j < n; j++)
           for (let i = 0; i < n; i++) {
@@ -119,9 +150,19 @@ export function buildMesh(
                 outside = ids.filter((v) => vs[v] < 0);
               if (!inside.length || !outside.length) continue;
               const lerp = (a: number, b: number): V => {
-                const t = zeroCrossing(vs[a],vs[b],t=>{const p=ps[a].map((v,k)=>v+t*(ps[b][k]-v));return f.value({...scope,x:p[0],y:p[1],z:p[2]});});
-                if(t===null)return [NaN,NaN,NaN];
-                return ps[a].map((v, k) => v + t * (ps[b][k] - v)) as V;
+                const ia = index(i + offsets[a][0], j + offsets[a][1], k + offsets[a][2]),
+                  ib = index(i + offsets[b][0], j + offsets[b][1], k + offsets[b][2]),
+                  key = Math.min(ia, ib) * values.length + Math.max(ia, ib),
+                  cached = edgeCache.get(key);
+                if (cached) return cached;
+                const t = zeroCrossing(vs[a], vs[b], (t) => {
+                  const p = ps[a].map((v, k) => v + t * (ps[b][k] - v));
+                  return f.value({ ...scope, x: p[0], y: p[1], z: p[2] });
+                });
+                const point: V =
+                  t === null ? [NaN, NaN, NaN] : (ps[a].map((v, k) => v + t * (ps[b][k] - v)) as V);
+                edgeCache.set(key, point);
+                return point;
               };
               if (inside.length === 1)
                 add(...(outside.map((b) => lerp(inside[0], b)) as [V, V, V]));

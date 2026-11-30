@@ -88,13 +88,11 @@ test('Art: local PNG import produces real contours with editable preview', async
     x.fill();
     return c.toDataURL('image/png').split(',')[1];
   });
-  await page
-    .getByLabel('Импорт изображения в Art')
-    .setInputFiles({
-      name: 'circle.png',
-      mimeType: 'image/png',
-      buffer: Buffer.from(png, 'base64'),
-    });
+  await page.getByLabel('Импорт изображения в Art').setInputFiles({
+    name: 'circle.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  });
   await expect(page.getByAltText('Импортированное локальное изображение')).toBeVisible();
   await page.getByRole('switch', { name: 'Залить области', exact: true }).click();
   await page.getByRole('button', { name: 'Преобразовать в уравнения', exact: true }).click();
@@ -117,4 +115,3 @@ test('Art: mobile gallery and drawing canvas stay within viewport', async ({ pag
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'screenshots/dynamic-2.0/art-studio-mobile.png' });
 });
-

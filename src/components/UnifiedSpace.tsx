@@ -4,6 +4,7 @@ import type { GeometryFeature } from '../math/geometry';
 import type { Project } from '../types';
 import type { SceneAPI, RenderStyle } from './Plot3D';
 import { MotionVector } from '../math/motion';
+import { useReducedMotion } from './useReducedMotion';
 const Plot3D = lazy(() => import('./Plot3D').then((m) => ({ default: m.Plot3D })));
 export function UnifiedSpace({
   project,
@@ -52,12 +53,12 @@ export function UnifiedSpace({
       [onErrors],
     );
   const onReady = useCallback(() => setReady(true), []);
+  const reducedMotion = useReducedMotion();
   useEffect(() => {
     if (project.mode === '3d') setMounted3d(true);
     if (!ready && project.mode === '3d') return;
     const now = performance.now(),
-      reduced =
-        matchMedia('(prefers-reduced-motion: reduce)').matches || !project.settings.animations;
+      reduced = reducedMotion || !project.settings.animations;
     const target = project.mode === '3d' ? 1 : 0;
     if (reduced) motion.current.snap([target], now);
     else motion.current.retarget([target], now, 900);
@@ -71,7 +72,7 @@ export function UnifiedSpace({
     frame = requestAnimationFrame(tick);
     lastMode.current = project.mode;
     return () => cancelAnimationFrame(frame);
-  }, [project.mode, ready, project.settings.animations]);
+  }, [project.mode, ready, project.settings.animations, reducedMotion]);
   return (
     <div
       className="unified-space"

@@ -196,7 +196,7 @@ export function fitBezier(points: Vec2[], epsilon: number, limit = 128): FittedC
       out.push({
         expression: `bezier(${fit.control.map(tuple).join(',')})`,
         name: 'Кривая Безье',
-        points: fit.control,
+        points: p,
         error: fit.error,
         closed: false,
       });
@@ -345,7 +345,7 @@ export function approximateStroke(raw: Vec2[], options: FitOptions): FittedCurve
       {
         expression: `spline(${simplified.map(tuple).join(',')})`,
         name: 'Интерполирующий сплайн',
-        points: simplified,
+        points,
         error: epsilon,
         closed,
       },

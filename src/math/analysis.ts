@@ -1,6 +1,8 @@
 import nerdamer from 'nerdamer/all';
 import { calculateScalar } from './scalar';
 import { describe, explicit, gauss, integrate, math, roots, safeCompile } from './engine';
+import { definition, expandUserExpression, prepareEnvironment } from './environment';
+import type { MathObject } from '../types';
 export interface AnalysisRequest {
   type: string;
   expression: string;
@@ -13,6 +15,7 @@ export interface AnalysisRequest {
   operation?: string;
   precision?: number;
   secondExpression?: string;
+  objects?: MathObject[];
 }
 export function runAnalysis(d: AnalysisRequest) {
   let result: unknown;
@@ -81,11 +84,15 @@ export function runAnalysis(d: AnalysisRequest) {
       snapshots: op === 'gauss' ? gauss(a).snapshots : undefined,
     };
   } else {
-    const parts = describe(d.expression);
+    const defined = d.objects?.find((o) => o.expression === d.expression),
+      def = defined ? definition(defined) : null;
+    const parts = describe(def?.args?.length === 1 ? `y=${def.name}(x)` : d.expression);
     if (parts.kind !== 'explicit') throw new Error('Выберите явную функцию y = f(x)');
-    const body = parts.parts[0];
+    const body = d.objects
+      ? expandUserExpression(parts.parts[0], d.objects, d.scope)
+      : parts.parts[0];
     safeCompile(body);
-    const f = explicit(d.expression, d.scope);
+    const f = explicit(`y=${body}`, d.scope);
     const substituted = Object.entries(d.scope).reduce(
       (s, [k, v]) => s.replace(new RegExp(`\\b${k}\\b`, 'g'), `(${v})`),
       body,
@@ -116,7 +123,12 @@ export function runAnalysis(d: AnalysisRequest) {
       };
     } else if (d.type === 'areaBetween') {
       if (!d.secondExpression) throw new Error('Выберите вторую явную функцию');
-      const g = explicit(d.secondExpression, d.scope),
+      const g = explicit(
+          d.secondExpression,
+          d.scope,
+          true,
+          d.objects ? prepareEnvironment(d.objects, d.scope) : undefined,
+        ),
         value = Math.abs(integrate((x) => Math.abs(f(x) - g(x)), d.a, d.b, 4096));
       result = {
         value,

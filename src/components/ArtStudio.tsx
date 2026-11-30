@@ -22,6 +22,7 @@ export function ArtStudio({ onAccept }: { onAccept: (curves: FittedCurve[]) => v
     [image, setImage] = useState<Awaited<ReturnType<typeof decodeLocalImage>> | null>(null),
     [curves, setCurves] = useState<FittedCurve[]>([]),
     [plots, setPlots] = useState<PlotData[]>([]),
+    [previewScale, setPreviewScale] = useState(90),
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(0),
     [error, setError] = useState(''),
@@ -77,6 +78,7 @@ export function ArtStudio({ onAccept }: { onAccept: (curves: FittedCurve[]) => v
       }
       setCurves(d.curves);
       setPlots(d.plots);
+      setPreviewScale(d.previewScale || 90);
       setWarning(d.warning || '');
       setStale(false);
       if (!d.curves.length)
@@ -280,11 +282,17 @@ export function ArtStudio({ onAccept }: { onAccept: (curves: FittedCurve[]) => v
         </div>
         <div className="art-result">
           <div className="art-canvas-label">МАТЕМАТИЧЕСКОЕ ПРИБЛИЖЕНИЕ</div>
-          <ArtPreview plots={plots} objects={previewObjects} width={700} height={440} scale={90} />
+          <ArtPreview
+            plots={plots}
+            objects={previewObjects}
+            width={700}
+            height={440}
+            scale={previewScale}
+          />
           <div className="art-metrics">
             <span>{curves.length} кривых</span>
             <span>
-              Оценка отклонения:{' '}
+              Отклонение RMS:{' '}
               {curves.length
                 ? (curves.reduce((s, c) => s + c.error, 0) / curves.length).toPrecision(3)
                 : '—'}{' '}
