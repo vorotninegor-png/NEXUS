@@ -1,7 +1,7 @@
 {
   "name": "nexus-mathematics",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -9,7 +9,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "format": "prettier --write ."
   },
   "dependencies": {
     "react": "^19.2.0",
@@ -21,7 +22,8 @@
     "mathlive": "^0.111.0",
     "zustand": "^5.0.8",
     "idb-keyval": "^6.2.2",
-    "lucide-react": "^0.555.0"
+    "lucide-react": "^0.555.0",
+    "webm-writer": "^1.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",
@@ -32,7 +34,8 @@
     "typescript": "~5.9.3",
     "vite": "^7.2.2",
     "vitest": "^4.0.13",
-    "@playwright/test": "^1.56.1"
+    "@playwright/test": "^1.56.1",
+    "prettier": "^3.6.2"
   },
   "packageManager": "pnpm@11.25.0"
 }

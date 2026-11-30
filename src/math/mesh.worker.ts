@@ -1,35 +1,8 @@
-import { describe, normalize, safeCompile, splitTop } from './engine';
-import type { MathObject, MeshData } from '../types';
-const tetra=[[0,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
-const offsets=[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]];
-type V=[number,number,number];
-function mesh(o:MathObject,scope:Record<string,number>,quality:string):MeshData {
- const positions:number[]=[];try {
-  const text=normalize(o.expression),d=describe(text),bound=5;
-  const add=(a:V,b:V,c:V)=>{if([...a,...b,...c].every(Number.isFinite)&&[a,b,c].every(p=>p.every(x=>Math.abs(x)<10000)))positions.push(...a,...b,...c);};
-  if(d.kind==='surface'||/^surface\(/.test(text)){
-   const param=/^surface\(/.test(text),p=param?splitTop(text.slice(8,-1)):d.parts;
-   const f=param?p.slice(0,3).map(s=>safeCompile(s)): [safeCompile(p[0])];
-   const n=quality==='low'?28:64;
-   const at=(i:number,j:number):V=>{const u=-bound+2*bound*i/n,v=-bound+2*bound*j/n;return param?[f[0].value({...scope,u,v}),f[1].value({...scope,u,v}),f[2].value({...scope,u,v})]:[u,v,f[0].value({...scope,x:u,y:v})];};
-   for(let j=0;j<n;j++)for(let i=0;i<n;i++){const a=at(i,j),b=at(i+1,j),c=at(i+1,j+1),e=at(i,j+1);if([a,b,c,e].every(p=>Math.abs(p[2])<=bound*2)){add(a,b,c);add(a,c,e);}}
-  }else if(d.kind==='implicit'){
-   const f=safeCompile(`(${d.parts[0]})-(${d.parts[1]})`),n=quality==='low'?19:32,step=bound*2/n;
-   const values=new Float64Array((n+1)**3);const index=(i:number,j:number,k:number)=>(k*(n+1)+j)*(n+1)+i;
-   for(let k=0;k<=n;k++)for(let j=0;j<=n;j++)for(let i=0;i<=n;i++)values[index(i,j,k)]=f.value({...scope,x:-bound+i*step,y:-bound+j*step,z:-bound+k*step});
-   for(let k=0;k<n;k++)for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const ps=offsets.map(([a,b,c])=>[-bound+(i+a)*step,-bound+(j+b)*step,-bound+(k+c)*step] as V),vs=offsets.map(([a,b,c])=>values[index(i+a,j+b,k+c)]);
-    if(vs.every(v=>v>0)||vs.every(v=>v<0)||vs.some(v=>!Number.isFinite(v)))continue;
-    for(const ids of tetra){const inside=ids.filter(v=>vs[v]>=0),outside=ids.filter(v=>vs[v]<0);if(!inside.length||!outside.length)continue;
-     const lerp=(a:number,b:number):V=>{const t=vs[a]/(vs[a]-vs[b]);return ps[a].map((v,k)=>v+t*(ps[b][k]-v)) as V;};
-     if(inside.length===1)add(...outside.map(b=>lerp(inside[0],b)) as [V,V,V]);
-     else if(outside.length===1){const pts=inside.map(a=>lerp(outside[0],a));add(pts[0],pts[2],pts[1]);}
-     else {const a=lerp(inside[0],outside[0]),b=lerp(inside[0],outside[1]),c=lerp(inside[1],outside[0]),d=lerp(inside[1],outside[1]);add(a,b,c);add(b,d,c);}
-    }
-   }
-  }else return {id:o.id,positions,error:'Поддерживаются z=f(x,y), F(x,y,z)=0, surface(x(u,v),y(u,v),z(u,v)) и геометрические шаблоны'};
-  if(!positions.length)return {id:o.id,positions,error:'В области −5…5 поверхность не найдена'};
-  return {id:o.id,positions};
- }catch(e){return {id:o.id,positions:[],error:e instanceof Error?e.message:'Ошибка поверхности'};}
-}
-self.onmessage=(e:MessageEvent<{objects:MathObject[];scope:Record<string,number>;quality:string}>)=>self.postMessage(e.data.objects.filter(o=>o.visible).map(o=>mesh(o,e.data.scope,e.data.quality)));
+import { buildMesh } from './mesh';
+import type { MathObject } from '../types';
+self.onmessage = (
+  e: MessageEvent<{ objects: MathObject[]; scope: Record<string, number>; quality: string }>,
+) =>
+  self.postMessage(
+    e.data.objects.filter((o) => o.visible).map((o) => buildMesh(o, e.data.scope, e.data.quality)),
+  );

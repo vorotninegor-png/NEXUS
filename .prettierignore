@@ -1,0 +1,7 @@
+node_modules
+dist
+.tools
+screenshots
+playwright-report
+test-results
+pnpm-lock.yaml

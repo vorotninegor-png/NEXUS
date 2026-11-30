@@ -1,24 +1,12 @@
-import nerdamer from 'nerdamer/all';
-import { describe,explicit,gauss,integrate,math,roots,safeCompile } from './engine';
-interface Request {type:string;expression:string;scope:Record<string,number>;a:number;b:number;order:number;matrixA?:number[][];matrixB?:number[][];operation?:string;}
-self.onmessage=(e:MessageEvent<Request>)=>{try {const d=e.data;let result:unknown;
- if(d.type==='matrix'){
-  const a=d.matrixA!,b=d.matrixB!;if(!Array.isArray(a)||!a.length||a.length>6||a[0].length>7||a.some(r=>r.length!==a[0].length||r.some(v=>!Number.isFinite(v))))throw new Error('Матрица: от 1 до 6 строк, до 7 столбцов. Только конечные числа.');
-  const op=d.operation;let value:unknown,steps:string[]=[];
-  if(op==='gauss'){const r=gauss(a);value=r.matrix;steps=r.steps;steps.push(r.inconsistent?'Система несовместна':r.rank<a[0].length-1?'Свободные переменные: бесконечно много решений':'Последний столбец содержит решение');}
-  else if(op==='det')value=math.det(a);else if(op==='inverse')value=math.inv(a);else if(op==='transpose')value=math.transpose(a);else if(op==='rank')value=gauss(a.map(r=>[...r,0])).rank;
-  else if(op==='eigen') {const r=math.eigs(a);value={values:r.values,eigenvectors:r.eigenvectors};}
-  else if(op==='add')value=math.add(a,b);else if(op==='multiply')value=math.multiply(a,b);else if(op==='dot')value=math.dot(a.flat(),b.flat());else if(op==='cross')value=math.cross(a.flat(),b.flat());
-  else throw new Error('Неизвестная операция');result={value,steps,exact:false};
- }else {
-  const parts=describe(d.expression);if(parts.kind!=='explicit')throw new Error('Выберите явную функцию y = f(x)');const body=parts.parts[0];safeCompile(body);const f=explicit(d.expression,d.scope);const substituted=Object.entries(d.scope).reduce((s,[k,v])=>s.replace(new RegExp(`\\b${k}\\b`,'g'),`(${v})`),body);
-  if(d.type==='derivative'){let node=math.parse(body);for(let i=0;i<Math.min(6,Math.max(1,d.order));i++)node=math.derivative(node,'x');result={tex:node.toTex(),expression:node.toString(),exact:true,explanation:`Символьное дифференцирование по x, порядок ${d.order}. Использованы правила суммы, произведения и цепочки. Производная вычислена из дерева выражения.`};}
-  else if(d.type==='integral'){const coarse=integrate(f,d.a,d.b,1024),value=integrate(f,d.a,d.b,2048);if(Math.abs(value-coarse)>1e-5*(1+Math.abs(value)))throw new Error('Метод не сошёлся: возможен разрыв или недостаточная точность. Измените границы.');result={value,error:Math.abs(value-coarse)/15,exact:false,tex:`\\int_{${d.a}}^{${d.b}} f(x)\\,dx \\approx ${Number(value.toPrecision(9))}`,explanation:'Составная формула Симпсона, 2048 разбиений. Сравнение с 1024 разбиениями даёт оценку численной погрешности. Для разрывных функций метод может быть неприменим.'};}
-  else if(d.type==='antiderivative'){const value=nerdamer(`integrate(${substituted},x)`);if(/integrate|integral/.test(value.toString()))throw new Error('Символьная первообразная для этого выражения не найдена');result={tex:value.toTeX()+' + C',exact:true,explanation:'Символьная первообразная рассчитана Nerdamer. Произвольная константа C отражает семейство первообразных.'};}
-  else if(d.type==='limit'){const value=nerdamer(`limit(${substituted},x,${d.a})`);if(/limit/.test(value.toString()))throw new Error('Символьный предел не найден');result={tex:`\\lim_{x\\to ${d.a}} f(x) = ${value.toTeX()}`,exact:true,explanation:'Символьный предел рассчитан Nerdamer. Односторонние пределы отдельным инструментом пока не поддерживаются.'};}
-  else if(d.type==='study'){const d1=math.derivative(body,'x'),d2=math.derivative(d1,'x'),df=safeCompile(d1.toString()),ddf=safeCompile(d2.toString());const critical=roots(x=>df.value({...d.scope,x}),d.a,d.b);result={exact:false,derivative:d1.toTex(),roots:roots(f,d.a,d.b),extrema:critical.map(x=>({x,y:f(x),type:ddf.value({...d.scope,x})>0?'минимум':ddf.value({...d.scope,x})<0?'максимум':'стационарная точка'})),inflections:roots(x=>ddf.value({...d.scope,x}),d.a,d.b),explanation:`Численный поиск со сменой знака на [${d.a}; ${d.b}]. Может пропускать кратные корни и тесно расположенные точки. Тип экстремума проверен второй производной.`};}
-  else if(d.type==='taylor'){const terms:string[]=[];let node=math.parse(body),factorial=1;for(let i=0;i<=Math.min(8,d.order);i++){if(i)factorial*=i;const coefficient=safeCompile(node.toString()).value({...d.scope,x:d.a})/factorial;if(!Number.isFinite(coefficient))throw new Error('Производная не определена в центре разложения');terms.push(`(${coefficient})*(x-(${d.a}))^${i}`);node=math.derivative(node,'x');}const expr=terms.join('+');result={expression:expr,tex:math.parse(expr).toTex(),exact:false,explanation:`Полином Тейлора порядка ${d.order} в точке ${d.a}. Производные символьные; коэффициенты рассчитаны в арифметике с плавающей точкой.`};}
-  else if(d.type==='volume'){const value=integrate(x=>Math.PI*f(x)**2,d.a,d.b);result={value,exact:false,tex:`V=\\pi\\int_{${d.a}}^{${d.b}} f(x)^2\\,dx\\approx ${Number(value.toPrecision(9))}`,explanation:'Объём вращения вокруг оси X, метод дисков. Численная формула Симпсона; предполагается конечная непрерывная функция.'};}
-  else throw new Error('Неизвестный анализ');
- }self.postMessage({ok:true,result});
- }catch(e){self.postMessage({ok:false,error:e instanceof Error?e.message:'Не удалось выполнить вычисление'});}};
+import { runAnalysis, type AnalysisRequest } from './analysis';
+import { mathError } from './engine';
+self.onmessage = (e: MessageEvent<AnalysisRequest>) => {
+  try {
+    self.postMessage({ ok: true, result: runAnalysis(e.data) });
+  } catch (error) {
+    self.postMessage({
+      ok: false,
+      error: mathError(error),
+    });
+  }
+};
