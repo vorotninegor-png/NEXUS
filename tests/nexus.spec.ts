@@ -255,7 +255,7 @@ test('WebM animation export contains a real video stream', async ({ page }) => {
   expect(metadata.height).toBeGreaterThan(0);
   expect(metadata.duration).toBeGreaterThan(1);
 });
-test('3D coefficients, contour display, rotated section and both scenes remain functional', async ({
+test('3D coefficients, contour display, rotated section and unified objects remain functional', async ({
   page,
 }) => {
   await page.getByRole('textbox', { name: 'Формула 1' }).fill('y=a*x^2');
@@ -263,7 +263,7 @@ test('3D coefficients, contour display, rotated section and both scenes remain f
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.getByTestId('plot-3d')).toBeVisible();
   await page.getByRole('textbox', { name: 'Формула 1' }).fill('z=a*sin(x)*cos(y)');
-  await page.getByRole('button', { name: 'Создать ползунок a', exact: true }).click();
+  await expect(page.getByRole('slider',{name:'Параметр a',exact:true})).toHaveValue('2.2');
   await expect(page.locator('.computing')).not.toBeVisible();
   await page.getByRole('slider', { name: 'Временная шкала', exact: true }).fill('1');
   const canvas = page.getByTestId('plot-3d'),
@@ -282,8 +282,8 @@ test('3D coefficients, contour display, rotated section and both scenes remain f
   await page.getByRole('slider', { name: 'Поворот сечения' }).fill('25');
   await expect(page.locator('.canvas-error,.expression-error')).toHaveCount(0);
   await page.getByRole('button', { name: '2D', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Формула 1' })).toHaveValue('y=a*x^2');
-  await expect(page.locator('.parameter-value')).toHaveText('2.2');
+  await expect(page.getByRole('textbox', { name: 'Формула 1' })).toHaveValue('z=a*sin(x)*cos(y)');
+  await expect(page.getByRole('slider',{name:'Параметр a',exact:true})).toBeVisible();
   await page.setViewportSize({ width: 844, height: 390 });
   expect(
     await page.evaluate(

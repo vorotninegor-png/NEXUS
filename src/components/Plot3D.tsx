@@ -6,11 +6,14 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { useStore } from '../state/store';
 import { sliceTriangles } from '../math/section';
 import { describe, normalize, safeCompile, splitTop } from '../math/engine';
-import type { MathObject, MeshData } from '../types';
+import type { MathObject, MeshData, Viewport, Project } from '../types';
+import { MotionVector, easing } from '../math/motion';
+import { SceneMotion } from '../lib/scene-motion';
 export interface SceneAPI {
   view: (name: string) => void;
   exportGLB: () => Promise<ArrayBuffer>;
   zoom: (factor: number) => void;
+  dimension: (blend: number, view: Viewport) => void;
 }
 export type RenderStyle =
   'solid' | 'wire' | 'transparent' | 'points' | 'grid' | 'combined' | 'contour';
@@ -22,8 +25,12 @@ export function Plot3D({
   section,
   presentation = false,
   sectionNormal = [0, 0, 1],
+  active = true,
+  onReady,
 }: {
   progress?: number;
+  active?: boolean;
+  onReady?: () => void;
   sectionNormal?: [number, number, number];
   presentation?: boolean;
   style?: RenderStyle;
@@ -42,6 +49,17 @@ export function Plot3D({
       axes: THREE.Group;
     } | null>(null),
     worker = useRef<Worker | null>(null);
+  const orbit = useRef<Project['camera'] | null>(null),
+    dimensionBlend = useRef(0),
+    wasSpatial = useRef(false),
+    cameraMotion = useRef<MotionVector | null>(null),
+    cameraMoving = useRef(false),
+    notifiedReady = useRef(false),
+    validMeshes = useRef(new Map<string, MeshData>());
+  const sceneMotion = useRef(new SceneMotion());
+  const meshRequest=useRef(0),meshEditTimer=useRef<ReturnType<typeof setTimeout>|null>(null),lastMeshGeometry=useRef('');
+  const [meshProgress,setMeshProgress]=useState({done:0,total:0});
+  const [computedVariables, setComputedVariables] = useState<Record<string, number>>({});
   const [smallCanvas, setSmallCanvas] = useState(false);
   const [error, setError] = useState(''),
     [meshes, setMeshes] = useState<MeshData[]>([]),
@@ -57,6 +75,7 @@ export function Plot3D({
       presentation,
       count: project.objects.length,
       theme: project.settings.theme,
+      active,
     });
   state.current = {
     progress,
@@ -64,8 +83,11 @@ export function Plot3D({
     presentation,
     count: project.objects.length,
     theme: project.settings.theme,
+    active,
   };
-  const scope = Object.fromEntries(project.parameters.map((p) => [p.name, p.value]));
+  const requestScope = Object.fromEntries(project.parameters.map((p) => [p.name, p.value]));
+  const meshGeometry=JSON.stringify(project.objects.map(o=>[o.id,o.expression,o.visible,o.domain,o.spatial,o.transform,o.fill]));
+  const scope = { ...requestScope, ...computedVariables };
   const resolvedQuality =
     project.settings.quality === 'auto'
       ? smallCanvas || navigator.hardwareConcurrency <= 4
@@ -74,9 +96,8 @@ export function Plot3D({
       : project.settings.quality;
   const primitiveScopeKey = project.objects.some(
     (o) =>
-      /^(sphere|ellipsoid|cube|box|pyramid|cylinder|cone|torus|point|vector|param)\(/.test(
-        normalize(o.expression),
-      ) || describe(o.expression).kind === 'point',
+      /^(sphere|ellipsoid|cube|box|pyramid|cylinder|cone|torus)\(/.test(normalize(o.expression)) ||
+      describe(o.expression).kind === 'point',
   )
     ? JSON.stringify(scope)
     : '';
@@ -148,6 +169,34 @@ export function Plot3D({
       axes: THREE.Group;
     } = { scene, group, renderer, camera, controls, grid, axes };
     runtime.current = r;
+    orbit.current = project.camera ?? {
+      position: [project.viewport.x + 10, project.viewport.y - 14, 11],
+      target: [project.viewport.x, project.viewport.y, 0.5],
+      projection: 'perspective',
+      zoom: 1,
+    };
+    r.camera.position.fromArray(orbit.current.position);
+    r.controls.target.fromArray(orbit.current.target);
+    r.controls.update();
+    const persist = () => {
+      if (dimensionBlend.current < 0.999) return;
+      const snapshot: NonNullable<Project['camera']> = {
+        position: r.camera.position.toArray() as [number, number, number],
+        target: r.controls.target.toArray() as [number, number, number],
+        projection: r.camera instanceof THREE.OrthographicCamera ? 'orthographic' : 'perspective',
+        zoom: r.camera.zoom,
+      };
+      orbit.current = snapshot;
+      useStore.getState().change((p) => ({ ...p, camera: snapshot }), false);
+    };
+    const bindControls = () => {
+      r.controls.addEventListener('end', persist);
+      r.controls.addEventListener('start', () => {
+        cameraMoving.current = false;
+      });
+    };
+    bindControls();
+
     const resize = () => {
       if (!host.current) return;
       const { clientWidth: w, clientHeight: h } = host.current;
@@ -166,6 +215,44 @@ export function Plot3D({
     observer.observe(host.current);
     resize();
     apiRef.current = {
+      dimension: (value, view) => {
+        const mix = Math.max(0, Math.min(1, value));
+        if (wasSpatial.current && mix < 0.999) {
+          orbit.current = {
+            position: r.camera.position.toArray() as [number, number, number],
+            target: r.controls.target.toArray() as [number, number, number],
+            projection:
+              r.camera instanceof THREE.OrthographicCamera ? 'orthographic' : 'perspective',
+            zoom: r.camera.zoom,
+          };
+          wasSpatial.current = false;
+        }
+        dimensionBlend.current = mix;
+        const saved = orbit.current!;
+        if (mix >= 1 && wasSpatial.current) return;
+        const height = host.current?.clientHeight || 600,
+          distance =
+            r.camera instanceof THREE.PerspectiveCamera
+              ? height / (2 * view.scale * Math.tan((r.camera.fov * Math.PI) / 360))
+              : 20;
+        const top = new THREE.Vector3(view.x, view.y, distance),
+          target = new THREE.Vector3(view.x, view.y, 0);
+        r.camera.position.copy(top.lerp(new THREE.Vector3(...saved.position), mix));
+        r.controls.target.copy(target.lerp(new THREE.Vector3(...saved.target), mix));
+        r.camera.up.set(0, 1 - mix, mix).normalize();
+        if (r.camera instanceof THREE.OrthographicCamera) {
+          r.camera.zoom = ((18 * view.scale) / height) * (1 - mix) + saved.zoom * mix;
+          r.camera.updateProjectionMatrix();
+        }
+        r.controls.enabled = mix >= 0.999;
+        r.controls.enableDamping = mix >= 0.999;
+        r.camera.lookAt(r.controls.target);
+        if (mix >= 0.999) {
+          wasSpatial.current = true;
+          r.controls.update();
+        }
+      },
+
       view: (name) => {
         const vectors: Record<string, number[]> = {
           top: [0, 0, 20],
@@ -186,13 +273,17 @@ export function Plot3D({
           r.camera.position.copy(p);
           r.controls = new OrbitControls(r.camera, renderer.domElement);
           r.controls.enableDamping = true;
+          bindControls();
           r.controls.target.copy(target);
           resize();
         } else {
           const v = vectors[name] || vectors.iso;
-          r.camera.position.set(v[0], v[1], v[2]);
-          r.controls.target.set(0, 0, 0.5);
-          r.controls.update();
+          cameraMotion.current = new MotionVector(
+            [...r.camera.position.toArray(), ...r.controls.target.toArray()],
+            performance.now(),
+          );
+          cameraMotion.current.retarget([...v, 0, 0, 0.5], performance.now(), 650);
+          cameraMoving.current = true;
         }
       },
       zoom: (f) => {
@@ -224,7 +315,19 @@ export function Plot3D({
     let raf = 0;
     const render = () => {
       raf = requestAnimationFrame(render);
+      if (!state.current.active) return;
       r.controls.update();
+      if (cameraMoving.current && cameraMotion.current) {
+        const motion = cameraMotion.current.sample(performance.now());
+        r.camera.position.set(motion.value[0], motion.value[1], motion.value[2]);
+        r.controls.target.set(motion.value[3], motion.value[4], motion.value[5]);
+        r.camera.up.set(0, 0, 1);
+        r.camera.lookAt(r.controls.target);
+        if (!motion.active) {
+          cameraMoving.current = false;
+          persist();
+        }
+      }
       scene.background = new THREE.Color(state.current.theme === 'dark' ? '#131418' : '#f5f5fc');
       group.traverse((child) => {
         if (
@@ -232,15 +335,17 @@ export function Plot3D({
           child instanceof THREE.Line ||
           child instanceof THREE.Points
         ) {
-          const fraction = state.current.presentation
-            ? Math.max(
-                0,
-                Math.min(
-                  1,
-                  state.current.progress * state.current.count - (child.userData.objectIndex || 0),
-                ),
-              )
-            : state.current.progress;
+          const fraction =
+            (state.current.presentation
+              ? Math.max(
+                  0,
+                  Math.min(
+                    1,
+                    state.current.progress * state.current.count -
+                      (child.userData.objectIndex || 0),
+                  ),
+                )
+              : easing(state.current.progress)) * (child.userData.reveal ?? 1);
           child.visible = fraction > 0;
           const full = child.geometry.index
             ? child.geometry.index.count
@@ -252,6 +357,8 @@ export function Plot3D({
           if (mat.clippingPlanes) mat.clippingPlanes[0].constant = state.current.section ?? 100;
         }
       });
+      const moving = sceneMotion.current.update(group, performance.now());
+      renderer.domElement.dataset.motion = String(moving);
       renderer.render(scene, r.camera);
     };
     render();
@@ -276,6 +383,7 @@ export function Plot3D({
     () => () => {
       worker.current?.terminate();
       if (meshTimer.current) clearTimeout(meshTimer.current);
+      if(meshEditTimer.current)clearTimeout(meshEditTimer.current);
     },
     [],
   );
@@ -289,7 +397,7 @@ export function Plot3D({
         pendingMesh.current = null;
         computingMesh.current = true;
         setBusy(true);
-        w.postMessage(data);
+        w.postMessage({...data as Record<string,unknown>,request:++meshRequest.current});
         meshTimer.current = setTimeout(() => {
           w.terminate();
           worker.current = null;
@@ -299,9 +407,22 @@ export function Plot3D({
         }, 15000);
       };
       w.onmessage = (e) => {
+        if(e.data.request!==meshRequest.current)return;
+        if(e.data.phase==='progress'){setMeshProgress({done:e.data.done,total:e.data.total});return;}
         if (meshTimer.current) clearTimeout(meshTimer.current);
         computingMesh.current = false;
-        setMeshes(e.data);
+        const data = e.data.meshes || e.data;
+        setComputedVariables(e.data.variables || {});
+        setMeshes(
+          data.map((mesh: MeshData) => {
+            if (mesh.error) {
+              const old = validMeshes.current.get(mesh.id);
+              return old ? { ...old, error: mesh.error } : mesh;
+            }
+            validMeshes.current.set(mesh.id, mesh);
+            return mesh;
+          }),
+        );
         setError('');
         setBusy(false);
         meshPump.current();
@@ -314,39 +435,45 @@ export function Plot3D({
       };
     }
     const special = (o: MathObject) =>
-      /^(sphere|ellipsoid|cube|box|pyramid|cylinder|cone|torus|point|vector|param)\(/.test(
-        normalize(o.expression),
-      ) || describe(o.expression).kind === 'point';
-    pendingMesh.current = {
+      !o.spatial &&
+      (/^(sphere|ellipsoid|cube|box|pyramid|cylinder|cone|torus)\(/.test(normalize(o.expression)) ||
+        describe(o.expression).kind === 'point' ||
+        (/^vector\(/.test(normalize(o.expression)) &&
+          splitTop(normalize(o.expression).slice(7, -1)).some(
+            (p) => splitTop(p.replace(/^\(|\)$/g, '')).length === 3,
+          )));
+    if (!active) return;
+    const edit=!!lastMeshGeometry.current&&lastMeshGeometry.current!==meshGeometry;lastMeshGeometry.current=meshGeometry;
+    if(meshEditTimer.current)clearTimeout(meshEditTimer.current);
+    if(edit){++meshRequest.current;worker.current?.postMessage({type:'cancel'});computingMesh.current=false;pendingMesh.current=null;if(meshTimer.current)clearTimeout(meshTimer.current);}
+    const dispatch=()=>{pendingMesh.current = {
+      allObjects: project.objects,
+      view: project.viewport,
       objects: project.objects.filter((o) => !special(o)),
-      scope,
+      scope: requestScope,
       quality: resolvedQuality,
     };
     meshPump.current();
+    };
+    if(edit){setBusy(true);meshEditTimer.current=setTimeout(dispatch,190);}else dispatch();
   }, [
-    project.objects.map((o) => `${o.id}:${o.expression}:${o.visible}`).join('|'),
-    JSON.stringify(scope),
+    meshGeometry,
+    JSON.stringify(requestScope),
     resolvedQuality,
+    active,
   ]);
   useEffect(() => {
     const r = runtime.current;
     if (!r) return;
     const { group } = r;
-    while (group.children.length) {
-      const o = group.children[0];
-      group.remove(o);
-      o.traverse((c) => {
-        if (c instanceof THREE.Mesh || c instanceof THREE.Line || c instanceof THREE.Points) {
-          c.geometry.dispose();
-          (Array.isArray(c.material) ? c.material : [c.material]).forEach((m) => m.dispose());
-        }
-      });
-    }
+    const previous = [...group.children];
+    previous.forEach((child) => group.remove(child));
     const errors: Record<string, string> = {};
     const tagRange = (from: number, o: MathObject) =>
       group.children.slice(from).forEach((child) =>
         child.traverse((c) => {
           c.userData.objectIndex = project.objects.findIndex((v) => v.id === o.id);
+          c.userData.objectId = o.id;
         }),
       );
     const normal = new THREE.Vector3(...sectionNormal).normalize();
@@ -391,6 +518,7 @@ export function Plot3D({
         contour.userData.objectIndex = project.objects.findIndex((v) => v.id === o.id);
         contour.name = o.name;
         group.add(contour);
+        tagRange(createdAt, o);
         geometry.dispose();
         return;
       }
@@ -460,7 +588,7 @@ export function Plot3D({
       const o = project.objects.find((o) => o.id === data.id);
       if (!o || !o.visible) continue;
       if (data.error) errors[o.id] = data.error;
-      else
+      if (data.positions.length)
         attach(
           new THREE.BufferGeometry().setAttribute(
             'position',
@@ -468,8 +596,36 @@ export function Plot3D({
           ),
           o,
         );
+      const createdAt = group.children.length;
+      for (const points of data.lines || [])
+        if (points.length >= 6)
+          group.add(
+            new THREE.Line(
+              new THREE.BufferGeometry().setAttribute(
+                'position',
+                new THREE.Float32BufferAttribute(points, 3),
+              ),
+              new THREE.LineBasicMaterial({
+                color: o.color,
+                transparent: true,
+                opacity: o.opacity,
+                clippingPlanes: [plane],
+              }),
+            ),
+          );
+      if (data.points?.length)
+        group.add(
+          new THREE.Points(
+            new THREE.BufferGeometry().setAttribute(
+              'position',
+              new THREE.Float32BufferAttribute(data.points, 3),
+            ),
+            new THREE.PointsMaterial({ color: o.color, size: 0.1, clippingPlanes: [plane] }),
+          ),
+        );
+      tagRange(createdAt, o);
     }
-    for (const o of project.objects.filter((o) => o.visible)) {
+    for (const o of project.objects.filter((o) => o.visible && !o.spatial)) {
       const createdAt = group.children.length;
       const text = normalize(o.expression),
         match = text.match(/^(sphere|ellipsoid|cube|box|pyramid|cylinder|cone|torus)\((.*)\)$/);
@@ -515,31 +671,10 @@ export function Plot3D({
           const g = new THREE.SphereGeometry(0.09, 16, 12);
           g.translate(p[0], p[1], p[2] || 0);
           attach(g, o);
-        } else if (/^param\(/.test(text)) {
-          const parts = splitTop(text.slice(6, -1));
-          if (parts.length < 3) throw new Error('3D-кривая: param(cos(t),sin(t),t/4,0,6pi)');
-          const f = parts.slice(0, 3).map((s) => safeCompile(s)),
-            min = parts[3] ? safeCompile(parts[3]).value(scope) : 0,
-            max = parts[4] ? safeCompile(parts[4]).value(scope) : Math.PI * 2;
-          if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min)
-            throw new Error('Проверьте границы t');
-          const ps = Array.from({ length: 801 }, (_, i) => {
-            const t = min + ((max - min) * i) / 800;
-            return new THREE.Vector3(
-              ...(f.map((fn) => fn.value({ ...scope, t })) as [number, number, number]),
-            );
-          }).filter((p) => [p.x, p.y, p.z].every(Number.isFinite));
-          group.add(
-            new THREE.Line(
-              new THREE.BufferGeometry().setFromPoints(ps),
-              new THREE.LineBasicMaterial({
-                color: o.color,
-                transparent: true,
-                opacity: o.opacity,
-              }),
-            ),
-          );
-        } else if (/^vector\(/.test(text)) {
+        } else if (
+          /^vector\(/.test(text) &&
+          splitTop(text.slice(7, -1)).some((p) => splitTop(p.replace(/^\(|\)$/g, '')).length === 3)
+        ) {
           const ps = splitTop(text.slice(7, -1)).map((s) =>
             splitTop(s.replace(/^\(|\)$/g, '')).map((n) => safeCompile(n).value(scope)),
           );
@@ -569,9 +704,27 @@ export function Plot3D({
     group.children.forEach((child) => {
       if (child.userData.objectIndex === undefined) child.userData.objectIndex = 0;
     });
+    sceneMotion.current.reconcile(
+      group,
+      previous,
+      project.objects,
+      project.settings.motion,
+      project.settings.animations,
+      errors,
+    );
+    if (!project.settings.animations) sceneMotion.current.finish(group);
     onErrors(errors);
+    if (
+      !notifiedReady.current &&
+      (meshes.length || group.children.length || !project.objects.length)
+    ) {
+      notifiedReady.current = true;
+      onReady?.();
+    }
   }, [
     meshes,
+    project.settings.animations,
+    project.settings.motion,
     project.objects,
     primitiveScopeKey,
     style,
@@ -588,6 +741,8 @@ export function Plot3D({
         <div className="computing">
           <span className="spinner" />
           Вычисляем геометрию…
+          {meshProgress.total>1&&<span>{meshProgress.done}/{meshProgress.total}</span>}
+          <button onClick={()=>{++meshRequest.current;worker.current?.terminate();worker.current=null;pendingMesh.current=null;computingMesh.current=false;if(meshTimer.current)clearTimeout(meshTimer.current);if(meshEditTimer.current)clearTimeout(meshEditTimer.current);setBusy(false);setError('Расчёт отменён. Последняя корректная геометрия сохранена.');}}>Отменить</button>
         </div>
       )}
       <div className="nav-cube" aria-label="Навигационный куб">

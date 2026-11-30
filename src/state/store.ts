@@ -1,4 +1,7 @@
 import { create } from 'zustand';
+import { DEFAULT_MOTION } from '../math/motion';
+import { migrateUnified } from './migrate';
+import { validateProjectOptions } from './validation';
 import { get, set, del, keys } from 'idb-keyval';
 import type { MathObject, Mode, Parameter, Project, Settings, Viewport } from '../types';
 export const palette = ['#ab8bfa', '#68cfbd', '#f2b76f', '#ee87b2', '#74aaf2', '#e0dc91'];
@@ -12,7 +15,7 @@ export const makeObject = (expression: string, i = 0, name?: string): MathObject
   width: 2.5,
 });
 const initial: Project = {
-  version: 1,
+  version: 2,
   id: crypto.randomUUID(),
   name: 'Гармония функций',
   mode: '2d',
@@ -33,6 +36,7 @@ const initial: Project = {
     animations: true,
     quality: 'auto',
     radians: true,
+    motion: { ...DEFAULT_MOTION },
   },
   updatedAt: Date.now(),
 };
@@ -67,12 +71,12 @@ export function validateProject(raw: unknown): Project {
   const p = raw as Project;
   if (
     !p ||
-    p.version !== 1 ||
+    ![1, 2].includes(p.version) ||
     typeof p.name !== 'string' ||
     !Array.isArray(p.objects) ||
-    p.objects.length > 80 ||
+    p.objects.length > 2000 ||
     !Array.isArray(p.parameters) ||
-    p.parameters.length > 20 ||
+    p.parameters.length > 256 ||
     !['2d', '3d'].includes(p.mode)
   )
     throw new Error('Некорректный файл проекта');
@@ -82,7 +86,7 @@ export function validateProject(raw: unknown): Project {
       typeof o.name !== 'string' ||
       o.name.length > 100 ||
       typeof o.expression !== 'string' ||
-      o.expression.length > 600 ||
+      o.expression.length > (/^\s*compound\(/.test(o.expression) ? 24000 : 4000) ||
       typeof o.id !== 'string' ||
       !/^#[\da-f]{6}$/i.test(o.color) ||
       !Number.isFinite(o.opacity) ||
@@ -111,7 +115,7 @@ export function validateProject(raw: unknown): Project {
   }
   for (const t of p.parameters)
     if (
-      !/^[a-z]$/.test(t.name) ||
+      !/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(t.name) ||
       ![t.value, t.min, t.max, t.step].every(Number.isFinite) ||
       t.max <= t.min ||
       t.step <= 0 ||
@@ -143,6 +147,13 @@ export function validateProject(raw: unknown): Project {
       }
   }
   const settings = { ...initial.settings, ...p.settings };
+  validateProjectOptions(p);
+  settings.motion = {
+    ...DEFAULT_MOTION,
+    ...p.settings?.motion,
+    enabled: p.settings?.motion?.enabled ?? settings.animations,
+  };
+  settings.animations = settings.motion.enabled;
   const sceneParameters: Project['sceneParameters'] = {};
   if (p.sceneParameters) {
     if (typeof p.sceneParameters !== 'object' || Array.isArray(p.sceneParameters))
@@ -166,7 +177,7 @@ export function validateProject(raw: unknown): Project {
     )
   )
     throw new Error('Некорректные настройки');
-  return {
+  return migrateUnified({
     ...initial,
     ...p,
     settings,
@@ -178,7 +189,7 @@ export function validateProject(raw: unknown): Project {
       opacity: Math.min(1, Math.max(0, o.opacity)),
       width: Math.min(12, Math.max(0.5, o.width)),
     })),
-  };
+  });
 }
 export const useStore = create<Store>((setState, getState) => ({
   project: initial,
@@ -200,12 +211,31 @@ export const useStore = create<Store>((setState, getState) => ({
     })),
   updateObject: (id, patch, history = true) =>
     getState().change(
-      (p) => ({ ...p, objects: p.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)) }),
+      (p) => ({
+        ...p,
+        objects: p.objects.map((o) => {
+          if (o.id === id) {
+            const result = { ...o, ...patch };
+            if (patch.expression !== undefined && o.spatial?.sourceId)
+              result.spatial = {
+                ...o.spatial,
+                sourceId: undefined,
+                sourceExpression: patch.expression,
+              };
+            return result;
+          }
+          if (patch.expression !== undefined && o.spatial?.sourceId === id)
+            return { ...o, spatial: { ...o.spatial, sourceExpression: patch.expression } };
+          return o;
+        }),
+      }),
       history,
     ),
   add: (expression = 'y = sin(x)') => {
-    if (getState().project.objects.length >= 80) {
-      setState({ error: 'Лимит сцены — 80 объектов. Создайте новый проект.' });
+    if (getState().project.objects.length >= 2000) {
+      setState({
+        error: 'Достигнут ресурсный предел 2000 объектов. Скройте или удалите неиспользуемые слои.',
+      });
       return;
     }
     const o = makeObject(expression, getState().project.objects.length);
@@ -219,7 +249,7 @@ export const useStore = create<Store>((setState, getState) => ({
   },
   duplicate: (id) => {
     const o = getState().project.objects.find((o) => o.id === id);
-    if (o && getState().project.objects.length < 80) {
+    if (o && getState().project.objects.length < 2000) {
       const copy = { ...o, id: crypto.randomUUID(), name: o.name + ' · копия' };
       getState().change((p) => ({ ...p, objects: [...p.objects, copy] }));
       setState({ selected: copy.id });
@@ -247,7 +277,7 @@ export const useStore = create<Store>((setState, getState) => ({
     ),
   addParameter: (name) => {
     if (
-      getState().project.parameters.length < 20 &&
+      getState().project.parameters.length < 256 &&
       !getState().project.parameters.some((t) => t.name === name)
     )
       getState().change((p) => ({
@@ -289,22 +319,18 @@ export const useStore = create<Store>((setState, getState) => ({
         : s,
     ),
   mode: (mode) => {
-    if (mode === getState().project.mode) return;
-    getState().change((p) => ({
-      ...p,
-      scenes: { ...p.scenes, [p.mode]: p.objects },
-      sceneParameters: { ...p.sceneParameters, [p.mode]: p.parameters },
-      mode,
-      parameters: p.sceneParameters?.[mode] || [],
-      objects: p.scenes?.[mode] || [
-        mode === '3d'
-          ? makeObject('z = 1.6*sin(x)*cos(y)', 0, 'Волновая поверхность')
-          : makeObject('y = sin(x)', 0, 'Синусоида'),
-      ],
-    }));
-    setState({ selected: getState().project.objects[0]?.id || null });
+    if (mode !== getState().project.mode) getState().change((p) => ({ ...p, mode }));
   },
-  settings: (patch) => getState().change((p) => ({ ...p, settings: { ...p.settings, ...patch } })),
+  settings: (patch) =>
+    getState().change((p) => {
+      const settings = { ...p.settings, ...patch };
+      if (patch.motion)
+        settings.motion = { ...DEFAULT_MOTION, ...p.settings.motion, ...patch.motion };
+      if (patch.animations !== undefined)
+        settings.motion = { ...DEFAULT_MOTION, ...settings.motion, enabled: patch.animations };
+      if (patch.motion?.enabled !== undefined) settings.animations = patch.motion.enabled;
+      return { ...p, settings };
+    }),
   viewport: (view) => getState().change((p) => ({ ...p, viewport: view }), false),
   load: (p) => {
     const valid = validateProject(p);
@@ -323,7 +349,10 @@ export const useStore = create<Store>((setState, getState) => ({
         ? JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(9)))))
         : null;
       const p = shared || (await get('nexus:session'));
-      if (p) getState().load(p);
+      if (p) {
+        if (p.version === 1) await set('nexus:backup:before-2.0', p);
+        getState().load(p);
+      }
     } catch (e) {
       setState({ error: e instanceof Error ? e.message : 'Не удалось восстановить проект' });
     } finally {
@@ -355,7 +384,10 @@ export async function deleteProject(id: string) {
 export async function restoreHistory() {
   const h = await get('nexus:history');
   if (h?.id === useStore.getState().project.id)
-    useStore.setState({ past: h.past || [], future: h.future || [] });
+    useStore.setState({
+      past: (h.past || []).map(validateProject),
+      future: (h.future || []).map(validateProject),
+    });
 }
 export const newProject = (): Project => ({
   ...structuredClone(initial),

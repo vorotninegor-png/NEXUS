@@ -1,4 +1,5 @@
-import { describe, normalize, safeCompile, splitTop } from './engine';
+import { describe, normalize, safeCompile, splitTop, type MathEnvironment } from './engine';
+import {zeroCrossing} from './zero-crossing';
 import type { MathObject, MeshData } from '../types';
 const tetra = [
   [0, 5, 1, 6],
@@ -19,10 +20,16 @@ const offsets = [
   [0, 1, 1],
 ];
 type V = [number, number, number];
-export function buildMesh(o: MathObject, scope: Record<string, number>, quality: string): MeshData {
+export function buildMesh(
+  o: MathObject,
+  scope: Record<string, number>,
+  quality: string,
+  environment?: MathEnvironment,
+): MeshData {
   const positions: number[] = [];
   if (o.kind) return { id: o.id, positions, error: 'Рисунки и подписи отображаются в режиме 2D' };
   try {
+    const compile = (text: string) => safeCompile(text, false, environment);
     const text = normalize(o.expression),
       d = describe(text),
       bound = 5;
@@ -37,15 +44,15 @@ export function buildMesh(o: MathObject, scope: Record<string, number>, quality:
       const revolve = /^revolve\(/.test(text),
         param = /^surface\(/.test(text),
         p = param || revolve ? splitTop(text.slice(8, -1)) : d.parts;
-      const f = param ? p.slice(0, 3).map((s) => safeCompile(s)) : [safeCompile(p[0])];
+      const f = param ? p.slice(0, 3).map((s) => compile(s)) : [compile(p[0])];
       const n = quality === 'low' ? 28 : 64;
       const limits =
         param && p.length >= 7
-          ? p.slice(3, 7).map((s) => safeCompile(s).value(scope))
+          ? p.slice(3, 7).map((s) => compile(s).value(scope))
           : revolve
             ? [
-                p[1] ? safeCompile(p[1]).value(scope) : 0,
-                p[2] ? safeCompile(p[2]).value(scope) : 4,
+                p[1] ? compile(p[1]).value(scope) : 0,
+                p[2] ? compile(p[2]).value(scope) : 4,
                 0,
                 2 * Math.PI,
               ]
@@ -79,7 +86,7 @@ export function buildMesh(o: MathObject, scope: Record<string, number>, quality:
           }
         }
     } else if (d.kind === 'implicit') {
-      const f = safeCompile(`(${d.parts[0]})-(${d.parts[1]})`),
+      const f = compile(`(${d.parts[0]})-(${d.parts[1]})`),
         n = quality === 'low' ? 19 : 32,
         step = (bound * 2) / n;
       const values = new Float64Array((n + 1) ** 3);
@@ -112,7 +119,8 @@ export function buildMesh(o: MathObject, scope: Record<string, number>, quality:
                 outside = ids.filter((v) => vs[v] < 0);
               if (!inside.length || !outside.length) continue;
               const lerp = (a: number, b: number): V => {
-                const t = vs[a] / (vs[a] - vs[b]);
+                const t = zeroCrossing(vs[a],vs[b],t=>{const p=ps[a].map((v,k)=>v+t*(ps[b][k]-v));return f.value({...scope,x:p[0],y:p[1],z:p[2]});});
+                if(t===null)return [NaN,NaN,NaN];
                 return ps[a].map((v, k) => v + t * (ps[b][k] - v)) as V;
               };
               if (inside.length === 1)

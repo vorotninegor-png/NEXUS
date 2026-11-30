@@ -53,6 +53,7 @@ import {
   CheckCheck,
   Type,
   Calculator,
+  Palette,
 } from 'lucide-react';
 import {
   useStore,
@@ -67,14 +68,19 @@ import type { Parameter, Project } from './types';
 import type { Recording } from './lib/video';
 import { unknownParameters } from './math/engine';
 import { advanceParameter } from './math/animation';
+import { MotionSettings } from './components/MotionSettings';
+import { SpatialPanel } from './components/SpatialPanel';
+import { ArtProperties } from './components/ArtProperties';
+import { ART_MOTION, type ArtProject } from './math/art-library';
+import { DEFAULT_MOTION } from './math/motion';
 import { MathText } from './components/MathText';
 import { GeometryProperties } from './components/GeometryProperties';
 import { GeometryWorkbench } from './components/GeometryWorkbench';
 import { ScalarCalculator } from './components/ScalarCalculator';
 import type { GeometryFeature } from './math/geometry';
-import { Plot2D, type AnalysisOverlay } from './components/Plot2D';
+import type { AnalysisOverlay } from './components/Plot2D';
+import { UnifiedSpace } from './components/UnifiedSpace';
 import type { SceneAPI, RenderStyle } from './components/Plot3D';
-const Plot3D = lazy(() => import('./components/Plot3D').then((m) => ({ default: m.Plot3D })));
 import { Dialog } from './components/Dialog';
 import { Analysis, LinearAlgebra } from './components/Analysis';
 import {
@@ -92,6 +98,12 @@ const Handwriting = lazy(() =>
 const FormulaEditor = lazy(() =>
   import('./components/FormulaEditor').then((m) => ({ default: m.FormulaEditor })),
 );
+const ArtGallery = lazy(() =>
+  import('./components/ArtGallery').then((m) => ({ default: m.ArtGallery })),
+);
+const ArtStudio = lazy(() =>
+  import('./components/ArtStudio').then((m) => ({ default: m.ArtStudio })),
+);
 type Modal =
   | 'export'
   | 'settings'
@@ -104,6 +116,8 @@ type Modal =
   | 'history'
   | 'geometry'
   | 'calculator'
+  | 'art'
+  | 'art-studio'
   | null;
 const templates2D = [
   {
@@ -554,7 +568,7 @@ export default function App() {
       lastUpdate = now;
       if (playing)
         setProgress((p) => {
-          const next = p + (dt * speed) / 8;
+          const next = p + (dt * speed) / timelineDuration;
           if (next >= 1) {
             if (loop) return next % 1;
             setPlaying(false);
@@ -571,7 +585,7 @@ export default function App() {
               if (!v.animate) return v;
               const next = advanceParameter(
                 v,
-                dt * speed,
+                dt * speed * (settings.motion?.parameterSpeed ?? 1),
                 parameterDirections.current[v.name] ?? 1,
               );
               parameterDirections.current[v.name] = next.direction;
@@ -583,13 +597,26 @@ export default function App() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, loop, speed, project.parameters.some((p) => p.animate)]);
+  }, [
+    playing,
+    loop,
+    speed,
+    settings.motion?.appearanceSpeed,
+    settings.motion?.parameterSpeed,
+    presentation,
+    project.parameters.some((p) => p.animate),
+  ]);
   useEffect(
     () => () => {
       recordRef.current?.cancel();
     },
     [],
   );
+  const timelineDuration =
+    (0.95 / (settings.motion?.appearanceSpeed ?? 1)) *
+    (presentation || (settings.motion?.order && settings.motion.order !== 'simultaneous')
+      ? Math.max(1, project.objects.filter((o) => o.visible).length)
+      : 1);
   function resetView() {
     if (project.mode === '3d') sceneApi.current?.view('iso');
     else s.viewport({ x: 0, y: 0, scale: 66, ratio: 1 });
@@ -604,8 +631,6 @@ export default function App() {
     setErrors({});
     setOverlay(null);
     s.select(useStore.getState().project.objects[0]?.id || null);
-    setProgress(settings.animations ? 0 : 1);
-    if (settings.animations) setPlaying(true);
   }
   function applyTemplate(template: (typeof templates2D)[number]) {
     s.change((p) => ({
@@ -622,6 +647,42 @@ export default function App() {
     resetView();
     setProgress(settings.animations ? 0 : 1);
     setPlaying(settings.animations);
+  }
+  function applyArt(art: ArtProject, replace: boolean) {
+    if ((replace ? 0 : project.objects.length) + art.objects.length > 2000) {
+      showToast('Ресурсный предел — 2000 объектов. Удалите часть слоёв.');
+      return;
+    }
+    s.change((p) => ({
+      ...p,
+      mode: '2d',
+      workspace: 'art',
+      name: replace ? art.name : p.name,
+      objects: replace ? art.objects : [...p.objects, ...art.objects],
+      parameters: replace ? [] : p.parameters,
+      viewport: {
+        x: 0,
+        y: 0,
+        scale: Math.max(
+          25,
+          Math.min(110, (document.querySelector('.unified-space')?.clientWidth || 700) / 8.5),
+        ),
+        ratio: 1,
+      },
+      settings: {
+        ...p.settings,
+        grid:false,labels:false,
+        motion: { ...DEFAULT_MOTION, ...p.settings.motion, ...ART_MOTION },
+      },
+    }));
+    s.select(art.objects[0]?.id || null);
+    setModal(null);
+    setTab('expressions');
+    setOverlay(null);
+    setLeftOpen(true);
+    setProgress(0);
+    setPlaying(settings.animations);
+    showToast('Рисунок добавлен. Все уравнения можно редактировать.');
   }
   async function performExport(kind: string) {
     try {
@@ -653,7 +714,11 @@ export default function App() {
         const canvas = document.querySelector<HTMLCanvasElement>('.plot-host canvas');
         if (!canvas) throw new Error('Сцена ещё не готова');
         const { recordCanvas } = await import('./lib/video');
-        const recording = recordCanvas(canvas, 8200 / speed, settings.theme === 'dark');
+        const recording = recordCanvas(
+          canvas,
+          Math.max(1100, (timelineDuration * 1000) / speed + 250),
+          settings.theme === 'dark',
+        );
         recordRef.current = recording;
         setRecording(true);
         setProgress(0);
@@ -701,6 +766,8 @@ export default function App() {
     history: t('История проекта', 'Project history'),
     geometry: t('Геометрия пространства', 'Spatial geometry'),
     calculator: t('Численный калькулятор', 'Numerical calculator'),
+    art: 'NEXUS Art · рисунки из уравнений',
+    'art-studio': 'NEXUS Art · свои контуры',
   };
   return (
     <div
@@ -807,6 +874,7 @@ export default function App() {
             active={tab === 'expressions'}
             onClick={() => {
               setTab('expressions');
+              s.change(p=>({...p,workspace:'graph'}));
               setLeftOpen(true);
             }}
           >
@@ -835,6 +903,13 @@ export default function App() {
             <Calculator size={20} />
           </IconButton>
           <div className="rail-divider" />
+          <IconButton
+            title="NEXUS Art"
+            active={project.workspace === 'art'}
+            onClick={() => setModal('art')}
+          >
+            <Palette size={20} />
+          </IconButton>
           <IconButton
             title={t('Библиотека примеров · Ctrl K', 'Examples · Ctrl K')}
             onClick={() => setModal('templates')}
@@ -980,6 +1055,7 @@ export default function App() {
                             className="expression-input"
                             aria-label={`Формула ${index + 1}`}
                             value={o.expression}
+                            maxLength={/^\s*compound\(/.test(o.expression)?24000:4000}
                             spellCheck={false}
                             onFocus={() => s.change((p) => p)}
                             onChange={(e) =>
@@ -1142,35 +1218,24 @@ export default function App() {
           </div>
         </div>
         <div className="canvas-container">
-          {project.mode === '2d' ? (
-            <Plot2D
-              progress={progress}
-              overlay={overlay}
-              onErrors={onErrors}
-              tool={tool}
-              svgRef={svgRef}
-              presentation={presentation}
-              highlight={highlight}
-            />
-          ) : (
-            <Suspense fallback={<div className="computing">Загружаем 3D…</div>}>
-              <Plot3D
-                progress={progress}
-                style={style}
-                onErrors={onErrors}
-                apiRef={sceneApi}
-                section={section}
-                sectionNormal={[
-                  Math.sin((sectionTilt * Math.PI) / 180) *
-                    Math.cos((sectionAzimuth * Math.PI) / 180),
-                  Math.sin((sectionTilt * Math.PI) / 180) *
-                    Math.sin((sectionAzimuth * Math.PI) / 180),
-                  Math.cos((sectionTilt * Math.PI) / 180),
-                ]}
-                presentation={presentation}
-              />
-            </Suspense>
-          )}
+          <UnifiedSpace
+            project={project}
+            progress={progress}
+            overlay={overlay}
+            onErrors={onErrors}
+            tool={tool}
+            svgRef={svgRef}
+            presentation={presentation}
+            highlight={highlight}
+            style={style}
+            apiRef={sceneApi}
+            section={section}
+            sectionNormal={[
+              Math.sin((sectionTilt * Math.PI) / 180) * Math.cos((sectionAzimuth * Math.PI) / 180),
+              Math.sin((sectionTilt * Math.PI) / 180) * Math.sin((sectionAzimuth * Math.PI) / 180),
+              Math.cos((sectionTilt * Math.PI) / 180),
+            ]}
+          />
           {presentation && (
             <div className="presentation-label">
               {t('Презентация', 'Presentation')} ·{' '}
@@ -1331,16 +1396,16 @@ export default function App() {
                 <Square size={13} />
               </IconButton>
               <span className="time-code">
-                {(progress * 8).toFixed(1)}
-                <span> / 8.0 s</span>
+                {(progress * timelineDuration).toFixed(2)}
+                <span> / {timelineDuration.toFixed(2)} s</span>
               </span>
               <div className="timeline-track">
                 <div className="timeline-ticks">
                   <span>0</span>
-                  <span>2</span>
-                  <span>4</span>
-                  <span>6</span>
-                  <span>8 s</span>
+                  <span>25%</span>
+                  <span>50%</span>
+                  <span>75%</span>
+                  <span>100%</span>
                 </div>
                 <input
                   aria-label="Временная шкала"
@@ -1672,6 +1737,22 @@ export default function App() {
                 onHighlight={setHighlight}
               />
             )}
+            <SpatialPanel object={object} />
+            <ArtProperties object={object} />
+            <details className="property-section motion-object">
+              <summary>Анимация этого объекта</summary>
+              <MotionSettings
+                individual
+                value={{ ...settings.motion, ...object.animation }}
+                onChange={(animation) => s.updateObject(object.id, { animation })}
+              />
+              <button
+                className="subtle-button full"
+                onClick={() => s.updateObject(object.id, { animation: undefined })}
+              >
+                Использовать общие настройки
+              </button>
+            </details>
             <button className="delete-object" onClick={() => s.remove(object.id)}>
               <Trash2 size={14} />
               {t('Удалить объект', 'Delete object')}
@@ -1715,6 +1796,10 @@ export default function App() {
         </button>
       </footer>
       <div className="mobile-dock">
+        <button onClick={() => setModal('art')}>
+          <Palette size={18} />
+          Art
+        </button>
         <button
           className={leftOpen ? 'active' : ''}
           onClick={() => {
@@ -1769,8 +1854,8 @@ export default function App() {
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (!file) return;
-          if (file.size > 2_000_000) {
-            showToast('Максимальный размер проекта — 2 МБ');
+          if (file.size > 20_000_000) {
+            showToast('Максимальный размер проекта — 20 МБ');
             return;
           }
           void file
@@ -1796,7 +1881,7 @@ export default function App() {
               : undefined
           }
           onClose={() => setModal(null)}
-          wide={['templates', 'ink', 'algebra'].includes(modal)}
+          wide={['templates', 'ink', 'algebra', 'art', 'art-studio'].includes(modal)}
         >
           {modal === 'templates' && (
             <>
@@ -1973,6 +2058,15 @@ export default function App() {
                 ))}
               </div>
               <div className="settings-group">
+                <h3>Движение и трансформации</h3>
+                <MotionSettings
+                  value={settings.motion ?? DEFAULT_MOTION}
+                  onChange={(motion) =>
+                    s.settings({ motion: { ...DEFAULT_MOTION, ...settings.motion, ...motion } })
+                  }
+                />
+              </div>
+              <div className="settings-group">
                 <h3>Вычисления и графика</h3>
                 <label className="field">
                   Качество
@@ -2102,6 +2196,36 @@ export default function App() {
           {modal === 'algebra' && <LinearAlgebra />}
           {modal === 'geometry' && <GeometryWorkbench />}
           {modal === 'calculator' && <ScalarCalculator />}
+          {modal === 'art' && (
+            <Suspense fallback={<p>Загрузка Art…</p>}>
+              <ArtGallery onApply={applyArt} onDraw={() => setModal('art-studio')} />
+            </Suspense>
+          )}
+          {modal === 'art-studio' && (
+            <Suspense fallback={<p>Загрузка инструментов…</p>}>
+              <ArtStudio
+                onAccept={(curves) =>
+                  applyArt(
+                    {
+                      id: 'custom',
+                      name: 'Мой рисунок',
+                      description: 'Локальное приближение контуров',
+                      bounds: [-4, 4, -3, 3],
+                      objects: curves.map((c, i) => ({
+                        ...makeObject(c.expression, i, c.name),
+                        color: c.color || palette[i % palette.length],
+                        fill: c.fill ?? false,
+                        layer: i,
+                        artOrder: i,
+                        folder: 'Мой рисунок',
+                      })),
+                    },
+                    false,
+                  )
+                }
+              />
+            </Suspense>
+          )}
           {modal === 'history' && (
             <div className="history-list">
               <p className="muted">

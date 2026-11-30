@@ -10,6 +10,7 @@ export interface GeometryFeature {
 export interface Conic {
   name: string;
   features: GeometryFeature[];
+  ellipse?: { center: Vec2; u: Vec2; v: Vec2 };
 }
 const fmt = (n: number) => Number(n.toPrecision(6)).toString();
 const pair = (p: Vec2) => `(${p.map(fmt).join('; ')})`;
@@ -85,7 +86,11 @@ export function conic(expression: string, scope: Record<string, number> = {}): C
         add('vertices', 'Вершины', vertices.map(pair).join(' · '), vertices);
         if (ecc < 1e-6) {
           add('radius', 'Радиус', fmt(a));
-          return { name: 'Окружность', features };
+          return {
+            name: 'Окружность',
+            features,
+            ellipse: { center, u: [major[0] * a, major[1] * a], v: [minor[0] * b, minor[1] * b] },
+          };
         }
         add(
           'foci',
@@ -101,7 +106,11 @@ export function conic(expression: string, scope: Record<string, number> = {}): C
           undefined,
           along(center, major, a / ecc).map((p) => ({ origin: p, direction: minor })),
         );
-        return { name: 'Эллипс', features };
+        return {
+          name: 'Эллипс',
+          features,
+          ellipse: { center, u: [major[0] * a, major[1] * a], v: [minor[0] * b, minor[1] * b] },
+        };
       }
       if (r1 * r2 < 0) {
         const transverse = r1 > 0 ? u : v,

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore, makeObject } from '../state/store';
 import { describe, explicit, roots, safeCompile, splitTop } from '../math/engine';
-import type { PlotData, Vec2, Viewport } from '../types';
+import { useGraphWorker } from './useGraphWorker';
+import { useGraphMotion } from './useGraphMotion';
+import {prepareEnvironment} from '../math/environment';
+import type { Vec2, Viewport } from '../types';
 import type { GeometryFeature } from '../math/geometry';
 export interface AnalysisOverlay {
   kind: 'integral' | 'tangent' | 'area' | 'between' | 'normal';
@@ -17,8 +20,10 @@ export function Plot2D({
   svgRef,
   presentation = false,
   highlight,
+  active = true,
 }: {
   progress?: number;
+  active?: boolean;
   highlight?: GeometryFeature | null;
   presentation?: boolean;
   overlay?: AnalysisOverlay | null;
@@ -28,10 +33,8 @@ export function Plot2D({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null),
     host = useRef<HTMLDivElement>(null),
-    worker = useRef<Worker | null>(null),
-    request = useRef(0);
+    rasterCache = useRef(new Map<Uint8ClampedArray, HTMLCanvasElement>());
   const [size, setSize] = useState({ w: 800, h: 600 }),
-    [plots, setPlots] = useState<PlotData[]>([]),
     [pointer, setPointer] = useState<Vec2 | null>(null),
     [measurement, setMeasurement] = useState<Vec2[]>([]);
   const project = useStore((s) => s.project),
@@ -56,38 +59,19 @@ export function Plot2D({
     if (host.current) ob.observe(host.current);
     return () => ob.disconnect();
   }, []);
-  useEffect(() => {
-    const w = new Worker(new URL('../math/plot.worker.ts', import.meta.url), { type: 'module' });
-    worker.current = w;
-    w.onmessage = (e) => {
-      if (e.data.request === request.current) {
-        setPlots(e.data.plots);
-        onErrors(
-          Object.fromEntries(
-            (e.data.plots as PlotData[]).filter((p) => p.error).map((p) => [p.id, p.error!]),
-          ),
-        );
-      }
-    };
-    return () => w.terminate();
-  }, [onErrors]);
-  useEffect(() => {
-    worker.current?.postMessage({
-      request: ++request.current,
-      objects: project.objects,
-      view,
-      width: size.w,
-      height: size.h,
-      scope,
-      quality:
-        settings.quality === 'auto'
-          ? size.w < 500 || navigator.hardwareConcurrency <= 4
-            ? 'low'
-            : 'high'
-          : settings.quality,
-      radians: settings.radians,
-    });
-  }, [project.objects, project.parameters, view, size, settings.quality, settings.radians]);
+  const [transitionPaused, setTransitionPaused] = useState(false);
+  const calculation = useGraphWorker(project, size.w, size.h, onErrors, active);
+  const visual = useGraphMotion(
+    calculation.plots,
+    project.objects,
+    settings.motion,
+    settings.animations,
+    progress,
+    presentation,
+    calculation.reason,
+    transitionPaused,
+  );
+  const plots = visual.plots;
   const screen = (p: Vec2): Vec2 => [
     size.w / 2 + (p[0] - view.x) * view.scale,
     size.h / 2 - (p[1] - view.y) * view.scale * view.ratio,
@@ -100,10 +84,12 @@ export function Plot2D({
     const el = canvas.current;
     if (!el) return;
     const dpr = Math.min(devicePixelRatio, settings.quality === 'low' ? 1 : 2);
-    el.width = size.w * dpr;
-    el.height = size.h * dpr;
+    if (el.width !== Math.round(size.w * dpr) || el.height !== Math.round(size.h * dpr)) {
+      el.width = Math.round(size.w * dpr);
+      el.height = Math.round(size.h * dpr);
+    }
     const ctx = el.getContext('2d')!;
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const dark = settings.theme === 'dark';
     ctx.clearRect(0, 0, size.w, size.h);
     ctx.fillStyle = dark ? '#131418' : '#fbfbfe';
@@ -255,18 +241,47 @@ export function Plot2D({
           /* unavailable for this object */
         }
     }
-    for (const [plotIndex, plot] of plots.entries()) {
-      const objectProgress = presentation
-        ? Math.max(0, Math.min(1, progress * plots.length - plotIndex))
-        : progress;
-      const o = project.objects.find((o) => o.id === plot.id);
+    for (const plot of [...plots].sort(
+      (a, b) =>
+        (project.objects.find((o) => o.id === a.id)?.layer ?? a.style?.layer ?? 0) -
+        (project.objects.find((o) => o.id === b.id)?.layer ?? b.style?.layer ?? 0),
+    )) {
+      const objectProgress = 1;
+      const o = project.objects.find((o) => o.id === plot.id) || plot.style;
       if (!o || !o.visible || objectProgress <= 0) continue;
+      const opacity = o.opacity * (plot.visualOpacity ?? 1);
+      if (plot.raster) {
+        let bitmap = rasterCache.current.get(plot.raster.pixels);
+        if (!bitmap) {
+          bitmap = document.createElement('canvas');
+          bitmap.width = plot.raster.width;
+          bitmap.height = plot.raster.height;
+          bitmap
+            .getContext('2d')!
+            .putImageData(
+              new ImageData(
+                new Uint8ClampedArray(plot.raster.pixels),
+                plot.raster.width,
+                plot.raster.height,
+              ),
+              0,
+              0,
+            );
+          rasterCache.current.set(plot.raster.pixels, bitmap);
+          if (rasterCache.current.size > 4)
+            rasterCache.current.delete(rasterCache.current.keys().next().value!);
+        }
+        ctx.globalAlpha = opacity;
+        ctx.drawImage(bitmap, 0, 0, size.w, size.h);
+        ctx.globalAlpha = 1;
+        continue;
+      }
       if (o.kind === 'label' && o.position) {
         const xy = screen(o.position),
           text = o.expression;
         ctx.font = '15px Segoe UI';
         ctx.fillStyle = o.color;
-        ctx.globalAlpha = o.opacity;
+        ctx.globalAlpha = opacity;
         ctx.fillText(text, xy[0], xy[1]);
         ctx.globalAlpha = 1;
         const xml = text
@@ -280,13 +295,43 @@ export function Plot2D({
         continue;
       }
       ctx.fillStyle = o.color;
+      if (o.fill && plot.closed) {
+        let fill = o.color;
+        if (o.gradient) {
+          const gradient = ctx.createLinearGradient(0, size.h, size.w, 0);
+          gradient.addColorStop(0, o.color);
+          gradient.addColorStop(1, o.gradient);
+          ctx.fillStyle = gradient;
+          const id = `gradient${svg.length}`;
+          svg.push(
+            `<defs><linearGradient id="${id}" x1="0" y1="1" x2="1" y2="0"><stop stop-color="${o.color}"/><stop offset="1" stop-color="${o.gradient}"/></linearGradient></defs>`,
+          );
+          fill = `url(#${id})`;
+        }
+        ctx.beginPath();
+        let path = '';
+        for (const seg of plot.segments) {
+          if (seg.length < 3) continue;
+          const pts = seg.map(screen);
+          ctx.moveTo(...pts[0]);
+          pts.slice(1).forEach((p) => ctx.lineTo(...p));
+          ctx.closePath();
+          path += `M${pts.map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' L')}Z `;
+        }
+        ctx.globalAlpha = opacity * 0.8;
+        ctx.fill('evenodd');
+        ctx.globalAlpha = 1;
+        svg.push(
+          `<path d="${path}" fill="${fill}" fill-rule="evenodd" opacity="${opacity * 0.8}"/>`,
+        );
+      }
       plot.fill?.forEach((ps) => {
-        drawPath(ps, o.color, 0, o.opacity * 0.11, true);
+        drawPath(ps, o.color, 0, opacity * 0.11, true);
         svg.push(
           `<polygon points="${ps
             .map(screen)
             .map((p) => p.map((v) => v.toFixed(2)).join(','))
-            .join(' ')}" fill="${o.color}" opacity="${o.opacity * 0.11}"/>`,
+            .join(' ')}" fill="${o.color}" opacity="${opacity * 0.11}"/>`,
         );
       });
       if (settings.glow) {
@@ -298,10 +343,10 @@ export function Plot2D({
         const ps = segment.slice(0, Math.max(0, Math.ceil(total)));
         total -= segment.length;
         if (ps.length < 2) continue;
-        drawPath(ps, o.color, o.width, o.opacity);
+        drawPath(ps, o.color, o.width, opacity);
         const pts = ps.map(screen);
         svg.push(
-          `<path d="M${pts.map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' L')}" fill="none" stroke="${o.color}" stroke-width="${o.width}" opacity="${o.opacity}"/>`,
+          `<path d="M${pts.map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' L')}" fill="none" stroke="${o.color}" stroke-width="${o.width}" opacity="${opacity}"/>`,
         );
       }
       ctx.shadowBlur = 0;
@@ -318,11 +363,11 @@ export function Plot2D({
           ],
           o.color,
           o.width,
-          o.opacity,
+          opacity,
         );
       }
-      for (const p of plot.points || []) {
-        ctx.globalAlpha = o.opacity;
+      for (const p of (project.workspace==='art'&&plot.segments.length?[]:plot.points || [])) {
+        ctx.globalAlpha = opacity;
         if (!p.every(Number.isFinite)) continue;
         const pos = screen(p);
         ctx.beginPath();
@@ -334,33 +379,35 @@ export function Plot2D({
         ctx.stroke();
         ctx.font = '13px Segoe UI';
         ctx.fillStyle = o.color;
-        ctx.fillText(
+        if(settings.labels)ctx.fillText(
           `(${p.map((n) => Number(n.toFixed(2))).join('; ')})`,
           pos[0] + 12,
           pos[1] - 12,
         );
         svg.push(
-          `<circle cx="${pos[0]}" cy="${pos[1]}" r="5" fill="${o.color}" opacity="${o.opacity}"/>`,
+          `<circle cx="${pos[0]}" cy="${pos[1]}" r="5" fill="${o.color}" opacity="${opacity}"/>`,
         );
         ctx.globalAlpha = 1;
       }
     }
     // Roots and intersections are calculated from the actual functions.
     if (tool === 'inspect') {
+      const env=prepareEnvironment(project.objects,scope,150);
       const functions = project.objects.filter(
         (o) => o.visible && !o.kind && describe(o.expression).kind === 'explicit',
       );
       const interests: Vec2[] = [];
-      for (const o of functions) {
-        const f = explicit(o.expression, scope, settings.radians);
+      try{for (const o of functions) {
+        const f = explicit(o.expression, scope, settings.radians,env);
         roots(f, xmin, xmax, 250).forEach((x) => interests.push([x, 0]));
       }
       for (let i = 0; i < functions.length; i++)
         for (let j = i + 1; j < functions.length; j++) {
-          const f = explicit(functions[i].expression, scope, settings.radians),
-            g = explicit(functions[j].expression, scope, settings.radians);
+          const f = explicit(functions[i].expression, scope, settings.radians,env),
+            g = explicit(functions[j].expression, scope, settings.radians,env);
           roots((x) => f(x) - g(x), xmin, xmax, 220).forEach((x) => interests.push([x, f(x)]));
         }
+      }catch{/* Invalid or expensive expressions keep their last valid drawing. */}
       for (const p of interests) {
         const pos = screen(p);
         ctx.beginPath();
@@ -476,7 +523,9 @@ export function Plot2D({
         data-scale={view.scale}
         data-view-x={view.x}
         data-view-y={view.y}
-        data-ready={plots.length > 0}
+        data-ready={!calculation.busy && calculation.plots.length > 0}
+        data-pending={calculation.plots.some((p) => p.pending)}
+        data-motion={visual.active}
         onPointerDown={(e) => {
           const p = local(e);
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -637,6 +686,31 @@ export function Plot2D({
             ×
           </button>
         </form>
+      )}
+      {calculation.busy && (
+        <div className="computing" role="status">
+          <span className="spinner" />
+          Вычисление {calculation.done}/{calculation.total}
+          <button onClick={calculation.cancel}>Отмена</button>
+        </div>
+      )}
+      {(visual.active || transitionPaused) && (
+        <div className="motion-caption">
+          Визуальный переход · промежуточные кадры не являются точным графиком
+          <button onClick={() => setTransitionPaused((p) => !p)}>
+            {transitionPaused ? 'Продолжить' : 'Пауза перехода'}
+          </button>
+        </div>
+      )}
+      {calculation.plots.some((p) => p.pending) && (
+        <div className="graph-warning" role="status">
+          Формула не завершена или некорректна · сохранён последний корректный график
+        </div>
+      )}
+      {!calculation.busy && calculation.plots.find((p) => p.id === selected)?.notice && (
+        <div className="graph-notice">
+          {calculation.plots.find((p) => p.id === selected)?.notice}
+        </div>
       )}
       <div className="coordinates">
         {pointer ? (

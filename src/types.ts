@@ -1,5 +1,38 @@
 export type Mode = '2d' | '3d';
 export type Vec2 = [number, number];
+export type Vec3 = [number, number, number];
+export type TransitionMode = 'smart' | 'morph' | 'collapse' | 'split' | 'trace' | 'crossfade';
+export interface MotionSettings {
+  enabled: boolean;
+  appearanceSpeed: number;
+  transformSpeed: number;
+  parameterSpeed: number;
+  easeIn: number;
+  easeOut: number;
+  transition: TransitionMode;
+  preset: 'fast' | 'standard' | 'smooth' | 'cinematic' | 'custom';
+  order: 'simultaneous' | 'layers' | 'added' | 'center' | 'edges' | 'left' | 'top' | 'custom';
+}
+export interface SpatialTransform {
+  operation: 'place' | 'extrude' | 'revolve' | 'surface';
+  sourceId?: string;
+  sourceExpression?: string;
+  plane: 'xy' | 'xz' | 'yz' | 'custom';
+  origin: Vec3;
+  normal: Vec3;
+  depth: number;
+  axis: 'x' | 'y' | 'z';
+  angle: number;
+  rule?: string;
+  solid?: boolean;
+}
+export interface ObjectTransform {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+}
 export interface MathObject {
   id: string;
   name: string;
@@ -12,6 +45,16 @@ export interface MathObject {
   kind?: 'ink' | 'label';
   strokes?: Vec2[][];
   position?: Vec2;
+  animation?: Partial<MotionSettings>;
+  spatial?: SpatialTransform;
+  domain?: string;
+  fill?: boolean;
+  gradient?: string;
+  transform?: ObjectTransform;
+  layer?: number;
+  dimension?: '2d' | '3d';
+  display2d?: 'projection' | 'section' | 'hidden';
+  artOrder?: number;
 }
 export interface Parameter {
   name: string;
@@ -39,9 +82,10 @@ export interface Settings {
   animations: boolean;
   quality: 'auto' | 'low' | 'high';
   radians: boolean;
+  motion?: MotionSettings;
 }
 export interface Project {
-  version: 1;
+  version: 1 | 2;
   id: string;
   name: string;
   mode: Mode;
@@ -52,6 +96,13 @@ export interface Project {
   viewport: Viewport;
   settings: Settings;
   updatedAt: number;
+  workspace?: 'graph' | 'art';
+  camera?: {
+    position: Vec3;
+    target: Vec3;
+    projection: 'perspective' | 'orthographic';
+    zoom: number;
+  };
 }
 export interface PlotData {
   id: string;
@@ -59,9 +110,31 @@ export interface PlotData {
   fill?: Vec2[][];
   points?: Vec2[];
   error?: string;
+  notice?: string;
+  closed?: boolean;
+  structure?:
+    | 'line'
+    | 'parabola'
+    | 'periodic'
+    | 'closed'
+    | 'branches'
+    | 'curve'
+    | 'point'
+    | 'field'
+    | 'fractal'
+    | 'definition';
+  anchor?: Vec2;
+  expression?: string;
+  raster?: { width: number; height: number; pixels: Uint8ClampedArray };
+  pending?: boolean;
+  visualOpacity?: number;
+  style?: MathObject;
 }
 export interface MeshData {
   id: string;
   positions: number[];
   error?: string;
+  lines?: number[][];
+  points?: number[];
+  notice?: string;
 }
