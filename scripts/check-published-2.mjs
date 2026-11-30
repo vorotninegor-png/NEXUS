@@ -1,5 +1,6 @@
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect as baseExpect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
+const expect = baseExpect.configure({ timeout: 20000 });
 const url = process.env.NEXUS_CHECK_URL || 'https://vorotninegor-png.github.io/NEXUS/',
   destination = 'screenshots/published-2.0';
 await mkdir(destination, { recursive: true });

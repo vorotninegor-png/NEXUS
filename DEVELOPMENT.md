@@ -76,6 +76,5 @@
 - TypeScript и production-сборка проходят.
 - 114 автоматических математических/state/геометрических/Worker-тестов проходят (15 файлов).
 - Полный локальный прогон: 24/24 сценария Playwright, 2,7 минуты. Проверены формулы, быстрые правки, прерывание/пауза/скорости, reduced motion, 2D↔3D, камера, вращение, Art, штрихи, PNG, отмена Worker, хранение, офлайн и декодируемый WebM.
-- Реальная видеозапись: screenshots/dynamic-2.0/dynamic-mathematics.webm. Простая 2D-сцена в Chromium/SwiftShader: медиана 16,7 мс, p95 16,8 мс (около 60 FPS); это не гарантия для всех устройств. Требует проверки: GitHub Actions и опубликованная версия.
+- Реальная видеозапись: screenshots/dynamic-2.0/dynamic-mathematics.webm. Простая 2D-сцена в Chromium/SwiftShader: медиана 16,7 мс, p95 16,8 мс (около 60 FPS); это не гарантия для всех устройств. GitHub Actions и публикация успешно завершены: https://github.com/vorotninegor-png/NEXUS/actions/runs/46445608512. Опубликованная версия проверена в новом браузерном контексте: HTTP 200, NEXUS v2.0, активная PWA, 2D/3D, MathLive, Art, мобильная раскладка; ошибок приложения и HTTP-ресурсов нет. Отчёт: screenshots/published-2.0/verification.json.
 - Скриншоты — реальные изображения запущенного приложения, не дизайн-макеты: `screenshots/dynamic-2.0/`. Исходная контрольная версия — `screenshots/baseline-2.0/`.
-
